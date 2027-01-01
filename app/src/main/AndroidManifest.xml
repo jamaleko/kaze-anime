@@ -7,10 +7,10 @@
     <application
         android:name="androidx.multidex.MultiDexApplication"
         android:allowBackup="true"
+        android:hardwareAccelerated="true"
         android:label="Kaze Anime"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.NoActionBar"
-        android:usesHardwareAccelerated="true"
         android:usesCleartextTraffic="true">
 
         <activity
