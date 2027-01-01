@@ -258,16 +258,19 @@ class MainActivity : AppCompatActivity() {
         scraperWebView.loadUrl(pageUrl)
     }
 
-
-
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
-        tvTitle.text = anime.title
+        tvTitle.text = "Memuat episode..."
         var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (handled) return
                 handled = true
+                // Klik tombol "DAFTAR EPISODE" otomatis agar daftar episode muncul di DOM
+                scraperWebView.evaluateJavascript(
+                    "(function(){ var btn = document.querySelector('#episodeLists, a[id*=\"episode\"], button[id*=\"episode\"]'); if(btn) btn.click(); })();",
+                    null
+                )
                 Handler(Looper.getMainLooper()).postDelayed({
                     val js = """
                         (function() {
@@ -275,10 +278,11 @@ class MainActivity : AppCompatActivity() {
                             var seen = {};
                             var links = document.querySelectorAll('a[href*="/episode/"]');
                             links.forEach(function(a) {
-                                var label = a.innerText.trim();
-                                if (label && label.length < 30 && !seen[a.href]) {
-                                    seen[a.href] = true;
-                                    arr.push({ title: label, url: a.href });
+                                var href = a.href;
+                                var label = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+                                if (href && label && label.length < 35 && !seen[href]) {
+                                    seen[href] = true;
+                                    arr.push({ title: label, url: href });
                                 }
                             });
                             return JSON.stringify(arr);
@@ -296,7 +300,7 @@ class MainActivity : AppCompatActivity() {
                                         url = o.getString("url"),
                                         title = o.getString("title"),
                                         poster = anime.poster,
-                                        subtitle = "Klik untuk Putar (360p)",
+                                        subtitle = "Klik untuk Putar",
                                         isEpisode = true
                                     )
                                 )
@@ -306,15 +310,22 @@ class MainActivity : AppCompatActivity() {
                         if (episodes.isEmpty()) {
                             openPlayer(anime.url, anime.title)
                         } else {
-                            recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 1)
-                            recyclerView.adapter = AnimeAdapter(episodes) { ep -> openPlayer(ep.url, "${anime.title} - ${ep.title}") }
+                            // Tampilkan daftar episode native di bawah player (3 kolom tombol episode)
+                            recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 3)
+                            recyclerView.adapter = AnimeAdapter(episodes) { ep ->
+                                openPlayer(ep.url, "${anime.title} - ${ep.title}")
+                            }
+                            // Langsung otomatis putar episode pertama tanpa menunggu klik lagi
+                            val firstEp = episodes.first()
+                            openPlayer(firstEp.url, "${anime.title} - ${firstEp.title}")
                         }
                     }
-                }, 2000)
+                }, 2500)
             }
         }
         scraperWebView.loadUrl(anime.url)
     }
+
     private fun openPlayer(url: String, title: String) {
         tvTitle.text = title
         playerContainer.visibility = View.VISIBLE
@@ -341,12 +352,12 @@ class MainActivity : AppCompatActivity() {
                 if (url == null || url == "about:blank") return
                 val cleanAndPlayJs = """
                     (function() {
+                        var qualitySet = false;
                         function isolateVideo() {
                             var vid = document.querySelector('video');
                             var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
                             if (!target) return false;
 
-                            // Sembunyikan semua elemen kecuali jalur induk menuju target video
                             document.querySelectorAll('body *').forEach(function(el) {
                                 if (el !== target && !el.contains(target) && !target.contains(el)) {
                                     el.style.setProperty('display', 'none', 'important');
@@ -372,33 +383,36 @@ class MainActivity : AppCompatActivity() {
                         var tries = 0;
                         var timer = setInterval(function() {
                             tries++;
-                            // Pilih 360p terlebih dahulu sebelum elemen lain disembunyikan
-                            var qOpts = document.querySelectorAll('select option, button, a, li, span');
-                            for (var i = 0; i < qOpts.length; i++) {
-                                var txt = (qOpts[i].innerText || qOpts[i].textContent || '').trim();
-                                if (txt === '360p' || txt === '360P') {
-                                    if (qOpts[i].tagName === 'OPTION' && qOpts[i].parentElement) {
-                                        qOpts[i].parentElement.value = qOpts[i].value;
-                                        qOpts[i].parentElement.dispatchEvent(new Event('change'));
-                                    } else {
-                                        qOpts[i].click();
+                            // Set default ke 360p HANYA SEKALI di awal agar user tetap bebas ganti resolusi setelahnya
+                            if (!qualitySet) {
+                                var qOpts = document.querySelectorAll('select option, button[data-plyr="quality"], a, li, span');
+                                for (var i = 0; i < qOpts.length; i++) {
+                                    var txt = (qOpts[i].innerText || qOpts[i].textContent || '').trim();
+                                    if (txt === '360p' || txt === '360P') {
+                                        if (qOpts[i].tagName === 'OPTION' && qOpts[i].parentElement) {
+                                            qOpts[i].parentElement.value = qOpts[i].value;
+                                            qOpts[i].parentElement.dispatchEvent(new Event('change'));
+                                        } else {
+                                            qOpts[i].click();
+                                        }
+                                        qualitySet = true;
+                                        break;
                                     }
-                                    break;
                                 }
                             }
 
                             isolateVideo();
 
                             var vid = document.querySelector('video');
-                            if (vid) {
+                            if (vid && tries <= 4) {
                                 vid.muted = false;
                                 vid.play().catch(function(){});
-                            } else {
+                            } else if (!vid && tries <= 4) {
                                 var playBtn = document.querySelector('.plyr__control--overlaid, button[aria-label*="Play"], .vjs-big-play-button');
                                 if (playBtn) playBtn.click();
                             }
 
-                            if (tries > 15) clearInterval(timer);
+                            if (tries > 12) clearInterval(timer);
                         }, 1000);
                     })();
                 """.trimIndent()
@@ -406,7 +420,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
 
 
     @SuppressLint("SetJavaScriptEnabled")
