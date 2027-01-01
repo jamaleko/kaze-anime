@@ -12,7 +12,8 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
 import org.conscrypt.Conscrypt
-import org.jsoup.Jsoup
+import org.json.JSONArray
+import org.json.JSONTokener
 import java.net.URLEncoder
 import java.security.Security
 
@@ -26,10 +27,10 @@ data class AnimeItem(
 
 class MainActivity : AppCompatActivity() {
 
-    // TEMPEL SKRIP IKLAN BANNER 320x50 ADSTERRA ANDA DI SINI
+    // TEMPEL KODE ADSTERRA 320x50 ANDA DI SINI
     private val adsterraScriptHtml = """
         <html><body style="margin:0;padding:0;background:#000;">
-        <!-- TEMPEL KODE ADSTERRA 320x50 DI SINI -->
+        <!-- TEMPEL SKRIP ADSTERRA ANDA DI SINI -->
         <script>
           atOptions = {
             'key' : 'fa68e46c954bbdf6187f421c5ba3e2ba',
@@ -43,13 +44,12 @@ class MainActivity : AppCompatActivity() {
         </body></html>
     """.trimIndent()
 
-    private val userAgent = "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     private var activeDomain = "https://kuramanime.bet"
-
     private lateinit var recyclerView: RecyclerView
     private lateinit var playerContainer: FrameLayout
     private lateinit var playerWebView: WebView
     private lateinit var adWebView: WebView
+    private lateinit var scraperWebView: WebView
     private lateinit var tvTitle: TextView
     private lateinit var etSearch: EditText
 
@@ -80,6 +80,7 @@ class MainActivity : AppCompatActivity() {
         recyclerView.layoutManager = GridLayoutManager(this, 2)
         setupPlayerWebView()
         setupAdWebView()
+        setupScraperWebView()
 
         findViewById<Button>(R.id.btnFullscreen).setOnClickListener { toggleFullscreen() }
         etSearch.setOnEditorActionListener { _, actionId, _ ->
@@ -87,21 +88,169 @@ class MainActivity : AppCompatActivity() {
                 val q = etSearch.text.toString().trim()
                 if (q.isNotEmpty()) {
                     val encoded = URLEncoder.encode(q, "UTF-8")
-                    loadAnimeGrid("$activeDomain/anime?order_by=latest&search=$encoded", "Hasil: $q")
+                    scrapeAnimeGrid("$activeDomain/anime?order_by=latest&search=$encoded", "Hasil: $q")
                 }
                 true
             } else false
         }
 
-        initDomainAndLoadHome()
+        resolveDomainAndLoadHome()
     }
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupScraperWebView() {
+        scraperWebView = WebView(this)
+        scraperWebView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            loadsImagesAutomatically = false
+        }
+    }
+
+    private fun resolveDomainAndLoadHome() {
+        tvTitle.text = "Mencari domain..."
+        scraperWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    scraperWebView.evaluateJavascript(
+                        "(function(){ var a = document.querySelector('a[href*=\"kuramanime\"]'); return a ? a.href : ''; })();"
+                    ) { result ->
+                        val clean = result?.replace("\"", "")?.trimEnd('/') ?: ""
+                        if (clean.startsWith("http") && !clean.contains("shortku")) {
+                            activeDomain = clean
+                        }
+                        scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
+                    }
+                }, 1500)
+            }
+        }
+        scraperWebView.loadUrl("https://shortku.in")
+    }
+
+    private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String) {
+        currentMode = "HOME"
+        tvTitle.text = "Memuat..."
+        scraperWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val js = """
+                        (function() {
+                            var arr = [];
+                            var cards = document.querySelectorAll('div.product__item');
+                            cards.forEach(function(c) {
+                                var a = c.querySelector('h5 a');
+                                var pic = c.querySelector('div.product__item__pic');
+                                var ep = c.querySelector('div.ep span');
+                                if (a) {
+                                    arr.push({
+                                        title: a.innerText.trim(),
+                                        url: a.href,
+                                        poster: pic ? (pic.getAttribute('data-setbg') || '') : '',
+                                        ep: ep ? ep.innerText.trim() : 'Ongoing'
+                                    });
+                                }
+                            });
+                            return JSON.stringify(arr);
+                        })();
+                    """.trimIndent()
+                    scraperWebView.evaluateJavascript(js) { raw ->
+                        val list = mutableListOf<AnimeItem>()
+                        try {
+                            val unescaped = JSONTokener(raw).nextValue().toString()
+                            val jsonArr = JSONArray(unescaped)
+                            for (i in 0 until jsonArr.length()) {
+                                val o = jsonArr.getJSONObject(i)
+                                list.add(
+                                    AnimeItem(
+                                        url = o.getString("url"),
+                                        title = o.getString("title"),
+                                        poster = o.getString("poster"),
+                                        subtitle = o.optString("ep", "Ongoing"),
+                                        isEpisode = false
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+
+                        tvTitle.text = if (list.isEmpty()) "Gagal memuat, coba lagi" else headerTitle
+                        recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 2)
+                        recyclerView.adapter = AnimeAdapter(list) { item ->
+                            if (item.url.contains("/episode/")) {
+                                openPlayer(item.url, item.title)
+                            } else {
+                                scrapeEpisodeList(item)
+                            }
+                        }
+                    }
+                }, 2500)
+            }
+        }
+        scraperWebView.loadUrl(pageUrl)
+    }
+
+    private fun scrapeEpisodeList(anime: AnimeItem) {
+        currentMode = "DETAIL"
+        tvTitle.text = anime.title
+        scraperWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                Handler(Looper.getMainLooper()).postDelayed({
+                    val js = """
+                        (function() {
+                            var arr = [];
+                            var seen = {};
+                            var links = document.querySelectorAll('a[href*="/episode/"]');
+                            links.forEach(function(a) {
+                                var label = a.innerText.trim();
+                                if (label && !seen[a.href]) {
+                                    seen[a.href] = true;
+                                    arr.push({ title: label, url: a.href });
+                                }
+                            });
+                            return JSON.stringify(arr);
+                        })();
+                    """.trimIndent()
+                    scraperWebView.evaluateJavascript(js) { raw ->
+                        val episodes = mutableListOf<AnimeItem>()
+                        try {
+                            val unescaped = JSONTokener(raw).nextValue().toString()
+                            val jsonArr = JSONArray(unescaped)
+                            for (i in 0 until jsonArr.length()) {
+                                val o = jsonArr.getJSONObject(i)
+                                episodes.add(
+                                    AnimeItem(
+                                        url = o.getString("url"),
+                                        title = o.getString("title"),
+                                        poster = anime.poster,
+                                        subtitle = "Klik untuk Putar",
+                                        isEpisode = true
+                                    )
+                                )
+                            }
+                        } catch (_: Exception) {}
+
+                        if (episodes.isEmpty()) {
+                            openPlayer(anime.url, anime.title)
+                        } else {
+                            recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 1)
+                            recyclerView.adapter = AnimeAdapter(episodes) { ep -> openPlayer(ep.url, ep.title) }
+                        }
+                    }
+                }, 2000)
+            }
+        }
+        scraperWebView.loadUrl(anime.url)
+    }
+    private fun openPlayer(url: String, title: String) {
+        tvTitle.text = title
+        playerContainer.visibility = View.VISIBLE
+        playerWebView.loadUrl(url)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
         playerWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            userAgentString = userAgent
             setSupportMultipleWindows(false)
         }
         playerWebView.webViewClient = object : WebViewClient() {
@@ -146,91 +295,6 @@ class MainActivity : AppCompatActivity() {
         playerContainer.layoutParams = params
     }
 
-    private fun initDomainAndLoadHome() {
-        tvTitle.text = "Mencari domain..."
-        Thread {
-            try {
-                val portal = Jsoup.connect("https://shortku.in")
-                    .userAgent(userAgent).timeout(10000).get()
-                val found = portal.select("a[href*=kuramanime]").first()?.attr("href")?.trimEnd('/')
-                if (!found.isNullOrEmpty() && found.startsWith("http")) {
-                    activeDomain = found
-                }
-            } catch (_: Exception) {}
-            loadAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
-        }.start()
-    }
-
-    private fun loadAnimeGrid(pageUrl: String, headerTitle: String) {
-        currentMode = "HOME"
-        runOnUiThread { tvTitle.text = "Memuat..." }
-        Thread {
-            val list = mutableListOf<AnimeItem>()
-            try {
-                val doc = Jsoup.connect(pageUrl).userAgent(userAgent).timeout(15000).get()
-                val cards = doc.select("div.product__item")
-                for (card in cards) {
-                    val title = card.select("h5 a").text()
-                    var link = card.select("h5 a").attr("href")
-                    if (link.startsWith("/")) link = "$activeDomain$link"
-                    val poster = card.select("div.product__item__pic").attr("data-setbg")
-                    val ep = card.select("div.ep span").text()
-                    if (title.isNotEmpty() && link.isNotEmpty()) {
-                        list.add(AnimeItem(link, title, poster, ep.ifEmpty { "Ongoing" }, false))
-                    }
-                }
-            } catch (_: Exception) {}
-
-            runOnUiThread {
-                tvTitle.text = if (list.isEmpty()) "Gagal memuat" else headerTitle
-                recyclerView.layoutManager = GridLayoutManager(this, 2)
-                recyclerView.adapter = AnimeAdapter(list) { item ->
-                    if (item.url.contains("/episode/")) {
-                        openPlayer(item.url, item.title)
-                    } else {
-                        loadEpisodeList(item)
-                    }
-                }
-            }
-        }.start()
-    }
-
-    private fun loadEpisodeList(anime: AnimeItem) {
-        currentMode = "DETAIL"
-        tvTitle.text = anime.title
-        Thread {
-            val episodes = mutableListOf<AnimeItem>()
-            try {
-                val doc = Jsoup.connect(anime.url).userAgent(userAgent).timeout(15000).get()
-                val links = doc.select("a#episodeLists, div.anime__details__episodes a, a[href*=/episode/]")
-                val seen = HashSet<String>()
-                for (a in links) {
-                    var href = a.attr("href")
-                    if (href.startsWith("/")) href = "$activeDomain$href"
-                    val label = a.text().trim()
-                    if (href.contains("/episode/") && label.isNotEmpty() && seen.add(href)) {
-                        episodes.add(AnimeItem(href, label, anime.poster, "Klik untuk Putar", true))
-                    }
-                }
-            } catch (_: Exception) {}
-
-            runOnUiThread {
-                if (episodes.isEmpty()) {
-                    openPlayer(anime.url, anime.title)
-                } else {
-                    recyclerView.layoutManager = GridLayoutManager(this, 1)
-                    recyclerView.adapter = AnimeAdapter(episodes) { ep -> openPlayer(ep.url, ep.title) }
-                }
-            }
-        }.start()
-    }
-
-    private fun openPlayer(url: String, title: String) {
-        tvTitle.text = title
-        playerContainer.visibility = View.VISIBLE
-        playerWebView.loadUrl(url)
-    }
-
     override fun onResume() {
         super.onResume()
         if (!isFullscreen) {
@@ -253,7 +317,7 @@ class MainActivity : AppCompatActivity() {
             playerWebView.loadUrl("about:blank")
             playerContainer.visibility = View.GONE
         } else if (currentMode == "DETAIL") {
-            loadAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
+            scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
         } else {
             super.onBackPressed()
         }
