@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
         setupScraperWebView()
 
         findViewById<Button>(R.id.btnFullscreen).setOnClickListener { toggleFullscreen() }
+        setupNativePlayerControls()
         setupCategoryTabs()
 
         etSearch.setOnEditorActionListener { _, actionId, _ ->
@@ -332,6 +333,52 @@ class MainActivity : AppCompatActivity() {
         playerWebView.loadUrl(url)
     }
 
+    private fun setupNativePlayerControls() {
+        val btnPlayPause = findViewById<Button>(R.id.btnPlayPause)
+        val btnQuality = findViewById<Button>(R.id.btnQuality)
+
+        btnPlayPause.setOnClickListener {
+            playerWebView.evaluateJavascript(
+                "(function(){ var v = document.querySelector('video'); if(!v) return 'NO'; if(v.paused){ v.play(); return 'PLAYING'; } else { v.pause(); return 'PAUSED'; } })();"
+            ) { res ->
+                if (res?.contains("PAUSED") == true) {
+                    btnPlayPause.text = "Play"
+                } else if (res?.contains("PLAYING") == true) {
+                    btnPlayPause.text = "Pause"
+                }
+            }
+        }
+
+        btnQuality.setOnClickListener {
+            val qualities = arrayOf("360p", "480p", "720p")
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Pilih Kualitas Video")
+                .setItems(qualities) { _, which ->
+                    val chosen = qualities[which]
+                    btnQuality.text = chosen
+                    val switchJs = """
+                        (function() {
+                            var opts = document.querySelectorAll('select option, button[data-plyr="quality"], a, li, span');
+                            for (var i = 0; i < opts.length; i++) {
+                                var txt = (opts[i].innerText || opts[i].textContent || '').trim().toLowerCase();
+                                if (txt === '${chosen.lowercase()}') {
+                                    if (opts[i].tagName === 'OPTION' && opts[i].parentElement) {
+                                        opts[i].parentElement.value = opts[i].value;
+                                        opts[i].parentElement.dispatchEvent(new Event('change'));
+                                    } else {
+                                        opts[i].click();
+                                    }
+                                    break;
+                                }
+                            }
+                        })();
+                    """.trimIndent()
+                    playerWebView.evaluateJavascript(switchJs, null)
+                }
+                .show()
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
         playerWebView.settings.apply {
@@ -350,6 +397,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || url == "about:blank") return
+                findViewById<Button>(R.id.btnPlayPause).text = "Pause"
+                findViewById<Button>(R.id.btnQuality).text = "360p"
                 val cleanAndPlayJs = """
                     (function() {
                         var qualitySet = false;
@@ -383,7 +432,6 @@ class MainActivity : AppCompatActivity() {
                         var tries = 0;
                         var timer = setInterval(function() {
                             tries++;
-                            // Set default ke 360p HANYA SEKALI di awal agar user tetap bebas ganti resolusi setelahnya
                             if (!qualitySet) {
                                 var qOpts = document.querySelectorAll('select option, button[data-plyr="quality"], a, li, span');
                                 for (var i = 0; i < qOpts.length; i++) {
