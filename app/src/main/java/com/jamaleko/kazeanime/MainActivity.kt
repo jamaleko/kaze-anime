@@ -168,16 +168,17 @@ class MainActivity : AppCompatActivity() {
                 Handler(Looper.getMainLooper()).postDelayed({
                     val js = """
                         (function() {
+                            window.scrollTo(0, 600);
                             var arr = [];
                             var seen = {};
-                            var headings = document.querySelectorAll('#animeList h5 a, .product__item__text h5 a, h5 a[href*="/anime/"], h5 a[href*="/episode/"]');
+                            var headings = document.querySelectorAll('h5 a[href*="/anime/"], h5 a[href*="/episode/"], h6 a[href*="/anime/"]');
                             headings.forEach(function(a) {
                                 var href = a.href;
-                                var title = a.innerText.trim();
-                                if (!href || !title || seen[href]) return;
+                                var title = (a.innerText || a.textContent || '').trim();
+                                if (!href || !title || title.length < 2 || seen[href]) return;
                                 var card = a.parentElement;
-                                for (var step = 0; step < 4 && card; step++) {
-                                    if (card.querySelector('img, [data-setbg]')) break;
+                                for (var step = 0; step < 5 && card; step++) {
+                                    if (card.querySelector('img, [data-setbg], [style*="background"]')) break;
                                     card = card.parentElement;
                                 }
                                 var poster = '';
@@ -185,14 +186,21 @@ class MainActivity : AppCompatActivity() {
                                 if (card) {
                                     var pic = card.querySelector('[data-setbg]');
                                     var img = card.querySelector('img');
-                                    poster = pic ? pic.getAttribute('data-setbg') : (img ? (img.getAttribute('data-src') || img.src) : '');
+                                    poster = pic ? pic.getAttribute('data-setbg') : '';
+                                    if (!poster && img) {
+                                        poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
+                                    }
+                                    if (!poster) {
+                                        var bgEl = card.querySelector('[style*="background-image"]');
+                                        if (bgEl) {
+                                            poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
+                                        }
+                                    }
                                     var epEl = card.querySelector('.ep, [class*="ep"]');
                                     ep = epEl ? epEl.innerText.trim() : '';
                                 }
-                                if (poster) {
-                                    seen[href] = true;
-                                    arr.push({ title: title, url: href, poster: poster, ep: ep || 'Sub Indo' });
-                                }
+                                seen[href] = true;
+                                arr.push({ title: title, url: href, poster: poster, ep: ep || 'Sub Indo' });
                             });
                             return JSON.stringify({ title: document.title, items: arr });
                         })();
@@ -234,6 +242,7 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(pageUrl)
     }
+
 
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
