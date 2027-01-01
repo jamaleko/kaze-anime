@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
                 }, 1500)
             }
         }
-        scraperWebView.loadUrl("https://shortku.in")
+        scraperWebView.loadUrl("https://shortku.in/kuramanime")
     }
 
     private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String) {
