@@ -30,6 +30,16 @@ class MainActivity : AppCompatActivity() {
     private val adsterraScriptHtml = """
         <html><body style="margin:0;padding:0;background:#000;">
         <!-- TEMPEL KODE ADSTERRA 320x50 DI SINI -->
+        <script>
+          atOptions = {
+            'key' : 'fa68e46c954bbdf6187f421c5ba3e2ba',
+            'format' : 'iframe',
+            'height' : 50,
+            'width' : 320,
+            'params' : {}
+          };
+        </script>
+        <script data-cfasync="false" src="https://bauval.org/22/fa68e46c954bbdf6187f421c5ba3e2ba"></script>
         </body></html>
     """.trimIndent()
 
@@ -110,7 +120,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadAdBanner() {
-        adWebView.loadDataWithBaseURL("https://jamaleko.github.io", adsterraScriptHtml, "text/html", "UTF-8", null)
+        adWebView.loadDataWithBaseURL("https://kazefarm.github.io", adsterraScriptHtml, "text/html", "UTF-8", null)
     }
 
     private fun toggleFullscreen() {
