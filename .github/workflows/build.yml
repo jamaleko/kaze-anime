@@ -20,10 +20,19 @@ jobs:
         with:
           gradle-version: '7.6'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Debug APK (Detail Baris Eror)
+        run: |
+          set -o pipefail
+          gradle assembleDebug --stacktrace --info 2>&1 | tee build.log
+
+      - name: Ringkasan Lokasi & Nomor Baris Eror
+        if: failure()
+        run: |
+          echo "=== DAFTAR EROR KODE & NOMOR BARIS ==="
+          grep -E "(^e: |\.kt:[0-9]+|\.xml:[0-9]+|\.gradle:[0-9]+|Caused by:)" build.log || tail -n 60 build.log
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v3
         with:
           name: KazeAnime-v1.0
