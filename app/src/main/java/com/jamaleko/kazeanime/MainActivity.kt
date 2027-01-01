@@ -139,17 +139,30 @@ class MainActivity : AppCompatActivity() {
                     val js = """
                         (function() {
                             var arr = [];
-                            var cards = document.querySelectorAll('div.product__item');
-                            cards.forEach(function(c) {
-                                var a = c.querySelector('h5 a');
-                                var pic = c.querySelector('div.product__item__pic');
-                                var ep = c.querySelector('div.ep span');
-                                if (a) {
+                            var seen = {};
+                            var links = document.querySelectorAll('a[href*="/anime/"], a[href*="/episode/"]');
+                            links.forEach(function(a) {
+                                var href = a.href;
+                                if (!href || seen[href] || href.indexOf('#') !== -1) return;
+                                var card = a.closest('div[class*="item"], div[class*="col-"], article, li') || a.parentElement;
+                                var titleEl = card ? card.querySelector('h5, h6, h4, .title, [class*="title"]') : null;
+                                var title = titleEl ? titleEl.innerText.trim() : a.innerText.trim();
+                                var imgEl = card ? card.querySelector('img, [data-setbg], [style*="background-image"]') : null;
+                                var poster = '';
+                                if (imgEl) {
+                                    poster = imgEl.getAttribute('data-setbg') || imgEl.getAttribute('data-src') || imgEl.src || '';
+                                    if (!poster && imgEl.style && imgEl.style.backgroundImage) {
+                                        poster = imgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
+                                    }
+                                }
+                                if (title && title.length > 2 && poster) {
+                                    seen[href] = true;
+                                    var epEl = card ? card.querySelector('[class*="ep"], span') : null;
                                     arr.push({
-                                        title: a.innerText.trim(),
-                                        url: a.href,
-                                        poster: pic ? (pic.getAttribute('data-setbg') || '') : '',
-                                        ep: ep ? ep.innerText.trim() : 'Ongoing'
+                                        title: title,
+                                        url: href,
+                                        poster: poster,
+                                        ep: epEl ? epEl.innerText.trim() : 'Ongoing'
                                     });
                                 }
                             });
@@ -188,11 +201,12 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
-                }, 3000)
+                }, 3500)
             }
         }
         scraperWebView.loadUrl(pageUrl)
     }
+
 
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
