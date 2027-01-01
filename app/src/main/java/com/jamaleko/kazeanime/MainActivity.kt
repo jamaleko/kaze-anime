@@ -165,79 +165,90 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (handled) return
                 handled = true
-                Handler(Looper.getMainLooper()).postDelayed({
-                    val js = """
-                        (function() {
-                            window.scrollTo(0, 600);
-                            var arr = [];
-                            var seen = {};
-                            var headings = document.querySelectorAll('h5 a[href*="/anime/"], h5 a[href*="/episode/"], h6 a[href*="/anime/"]');
-                            headings.forEach(function(a) {
-                                var href = a.href;
-                                var title = (a.innerText || a.textContent || '').trim();
-                                if (!href || !title || title.length < 2 || seen[href]) return;
-                                var card = a.parentElement;
-                                for (var step = 0; step < 5 && card; step++) {
-                                    if (card.querySelector('img, [data-setbg], [style*="background"]')) break;
-                                    card = card.parentElement;
-                                }
-                                var poster = '';
-                                var ep = '';
-                                if (card) {
-                                    var pic = card.querySelector('[data-setbg]');
-                                    var img = card.querySelector('img');
-                                    poster = pic ? pic.getAttribute('data-setbg') : '';
-                                    if (!poster && img) {
-                                        poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
-                                    }
-                                    if (!poster) {
-                                        var bgEl = card.querySelector('[style*="background-image"]');
-                                        if (bgEl) {
-                                            poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
-                                        }
-                                    }
-                                    var epEl = card.querySelector('.ep, [class*="ep"]');
-                                    ep = epEl ? epEl.innerText.trim() : '';
-                                }
-                                seen[href] = true;
-                                arr.push({ title: title, url: href, poster: poster, ep: ep || 'Sub Indo' });
-                            });
-                            return JSON.stringify({ title: document.title, items: arr });
-                        })();
-                    """.trimIndent()
-                    scraperWebView.evaluateJavascript(js) { raw ->
-                        val list = mutableListOf<AnimeItem>()
-                        var webTitle = ""
-                        try {
-                            val unescaped = JSONTokener(raw).nextValue().toString()
-                            val obj = org.json.JSONObject(unescaped)
-                            webTitle = obj.optString("title")
-                            val jsonArr = obj.getJSONArray("items")
-                            for (i in 0 until jsonArr.length()) {
-                                val o = jsonArr.getJSONObject(i)
-                                list.add(
-                                    AnimeItem(
-                                        url = o.getString("url"),
-                                        title = o.getString("title"),
-                                        poster = o.getString("poster"),
-                                        subtitle = o.optString("ep", "Sub Indo"),
-                                        isEpisode = false
-                                    )
-                                )
-                            }
-                        } catch (_: Exception) {}
+                val js = """
+                    (function() {
+                        var arr = [];
+                        var seen = {};
+                        var allLinks = document.querySelectorAll('a[href*="/anime/"], a[href*="/episode/"]');
+                        allLinks.forEach(function(a) {
+                            var href = a.href;
+                            if (!href || seen[href] || href.indexOf('#') !== -1 || href.indexOf('order_by=') !== -1) return;
+                            var rawText = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (!rawText || rawText.length < 3) return;
+                            var lower = rawText.toLowerCase();
+                            if (lower === 'lihat semua' || lower === 'lihat lebih lanjut' || lower === 'daftar anime' || lower === 'sedang tayang' || lower === 'selesai tayang' || lower === 'segera tayang' || lower === 'film layar lebar' || lower === 'donghua') return;
 
-                        tvTitle.text = if (list.isEmpty()) "Kosong ($webTitle)" else headerTitle
-                        recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 2)
-                        recyclerView.adapter = AnimeAdapter(list) { item ->
-                            if (item.url.contains("/episode/")) {
-                                openPlayer(item.url, item.title)
+                            var card = a.parentElement;
+                            for (var step = 0; step < 5 && card; step++) {
+                                if (card.querySelector('img, [data-setbg], [style*="background"]')) break;
+                                card = card.parentElement;
+                            }
+                            var poster = '';
+                            if (card) {
+                                var pic = card.querySelector('[data-setbg]');
+                                var img = card.querySelector('img');
+                                poster = pic ? pic.getAttribute('data-setbg') : '';
+                                if (!poster && img) {
+                                    poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
+                                }
+                                if (!poster) {
+                                    var bgEl = card.querySelector('[style*="background-image"]');
+                                    if (bgEl) {
+                                        poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
+                                    }
+                                }
+                            }
+                            seen[href] = true;
+                            arr.push({ title: rawText, url: href, poster: poster, ep: 'Sub Indo' });
+                        });
+                        return JSON.stringify({ title: document.title, items: arr });
+                    })();
+                """.trimIndent()
+
+                var attempts = 0
+                val handler = Handler(Looper.getMainLooper())
+                val poller = object : Runnable {
+                    override fun run() {
+                        attempts++
+                        scraperWebView.evaluateJavascript(js) { raw ->
+                            val list = mutableListOf<AnimeItem>()
+                            var webTitle = ""
+                            try {
+                                val unescaped = JSONTokener(raw).nextValue().toString()
+                                val obj = org.json.JSONObject(unescaped)
+                                webTitle = obj.optString("title")
+                                val jsonArr = obj.getJSONArray("items")
+                                for (i in 0 until jsonArr.length()) {
+                                    val o = jsonArr.getJSONObject(i)
+                                    list.add(
+                                        AnimeItem(
+                                            url = o.getString("url"),
+                                            title = o.getString("title"),
+                                            poster = o.getString("poster"),
+                                            subtitle = o.optString("ep", "Sub Indo"),
+                                            isEpisode = false
+                                        )
+                                    )
+                                }
+                            } catch (_: Exception) {}
+
+                            if (list.isNotEmpty() || attempts >= 5) {
+                                tvTitle.text = if (list.isEmpty()) "Kosong ($webTitle)" else headerTitle
+                                recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 2)
+                                recyclerView.adapter = AnimeAdapter(list) { item ->
+                                    if (item.url.contains("/episode/")) {
+                                        openPlayer(item.url, item.title)
+                                    } else {
+                                        scrapeEpisodeList(item)
+                                    }
+                                }
                             } else {
-                                scrapeEpisodeList(item)
+                                handler.postDelayed(this, 1500)
                             }
                         }
                     }
-                }, 3000)
+                }
+                handler.postDelayed(poller, 1500)
             }
         }
         scraperWebView.loadUrl(pageUrl)
