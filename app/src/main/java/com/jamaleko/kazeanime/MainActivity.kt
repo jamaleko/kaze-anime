@@ -103,34 +103,38 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             loadsImagesAutomatically = false
+            userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         }
     }
 
     private fun resolveDomainAndLoadHome() {
-        tvTitle.text = "Mencari domain..."
+        tvTitle.text = "Menghubungkan..."
+        var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
-                Handler(Looper.getMainLooper()).postDelayed({
-                    scraperWebView.evaluateJavascript(
-                        "(function(){ var a = document.querySelector('a[href*=\"kuramanime\"]'); return a ? a.href : ''; })();"
-                    ) { result ->
-                        val clean = result?.replace("\"", "")?.trimEnd('/') ?: ""
-                        if (clean.startsWith("http") && !clean.contains("shortku")) {
-                            activeDomain = clean
-                        }
-                        scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
+                if (url == null || url.contains("kuramalink.app")) return
+                if (handled) return
+                handled = true
+                try {
+                    val uri = android.net.Uri.parse(url)
+                    if (!uri.host.isNullOrEmpty()) {
+                        activeDomain = "${uri.scheme}://${uri.host}"
                     }
-                }, 1500)
+                } catch (_: Exception) {}
+                scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
             }
         }
-        scraperWebView.loadUrl("https://shortku.in/kuramanime")
+        scraperWebView.loadUrl("https://s2.kuramalink.app/")
     }
 
     private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String) {
         currentMode = "HOME"
         tvTitle.text = "Memuat..."
+        var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (handled) return
+                handled = true
                 Handler(Looper.getMainLooper()).postDelayed({
                     val js = """
                         (function() {
@@ -149,14 +153,17 @@ class MainActivity : AppCompatActivity() {
                                     });
                                 }
                             });
-                            return JSON.stringify(arr);
+                            return JSON.stringify({ title: document.title, items: arr });
                         })();
                     """.trimIndent()
                     scraperWebView.evaluateJavascript(js) { raw ->
                         val list = mutableListOf<AnimeItem>()
+                        var webTitle = ""
                         try {
                             val unescaped = JSONTokener(raw).nextValue().toString()
-                            val jsonArr = JSONArray(unescaped)
+                            val obj = org.json.JSONObject(unescaped)
+                            webTitle = obj.optString("title")
+                            val jsonArr = obj.getJSONArray("items")
                             for (i in 0 until jsonArr.length()) {
                                 val o = jsonArr.getJSONObject(i)
                                 list.add(
@@ -171,7 +178,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         } catch (_: Exception) {}
 
-                        tvTitle.text = if (list.isEmpty()) "Gagal memuat, coba lagi" else headerTitle
+                        tvTitle.text = if (list.isEmpty()) "Kosong ($webTitle)" else headerTitle
                         recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 2)
                         recyclerView.adapter = AnimeAdapter(list) { item ->
                             if (item.url.contains("/episode/")) {
@@ -181,7 +188,7 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
-                }, 2500)
+                }, 3000)
             }
         }
         scraperWebView.loadUrl(pageUrl)
@@ -190,8 +197,11 @@ class MainActivity : AppCompatActivity() {
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
         tvTitle.text = anime.title
+        var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
+                if (handled) return
+                handled = true
                 Handler(Looper.getMainLooper()).postDelayed({
                     val js = """
                         (function() {
@@ -239,6 +249,7 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(anime.url)
     }
+
     private fun openPlayer(url: String, title: String) {
         tvTitle.text = title
         playerContainer.visibility = View.VISIBLE
