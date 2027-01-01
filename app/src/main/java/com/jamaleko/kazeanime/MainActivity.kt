@@ -54,6 +54,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etSearch: EditText
 
     private var currentMode = "HOME"
+    private var currentTabUrl = ""
+    private var currentTabTitle = "Kaze Anime Ongoing"
     private var isFullscreen = false
     private val adRefreshHandler = Handler(Looper.getMainLooper())
     private val adRefreshRunnable = object : Runnable {
@@ -83,18 +85,44 @@ class MainActivity : AppCompatActivity() {
         setupScraperWebView()
 
         findViewById<Button>(R.id.btnFullscreen).setOnClickListener { toggleFullscreen() }
+        setupCategoryTabs()
+
         etSearch.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 val q = etSearch.text.toString().trim()
                 if (q.isNotEmpty()) {
                     val encoded = URLEncoder.encode(q, "UTF-8")
-                    scrapeAnimeGrid("$activeDomain/anime?order_by=latest&search=$encoded", "Hasil: $q")
+                    scrapeAnimeGrid("$activeDomain/anime?order_by=latest&search=$encoded", "Cari: $q")
                 }
                 true
             } else false
         }
 
         resolveDomainAndLoadHome()
+    }
+
+    private fun setupCategoryTabs() {
+        val btnOngoing = findViewById<Button>(R.id.btnTabOngoing)
+        val btnCompleted = findViewById<Button>(R.id.btnTabCompleted)
+        val btnMovie = findViewById<Button>(R.id.btnTabMovie)
+
+        fun highlight(active: Button) {
+            listOf(btnOngoing, btnCompleted, btnMovie).forEach { it.setBackgroundColor(0xFF2C2C2C.toInt()) }
+            active.setBackgroundColor(0xFFE53935.toInt())
+        }
+
+        btnOngoing.setOnClickListener {
+            highlight(btnOngoing)
+            scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Sedang Tayang")
+        }
+        btnCompleted.setOnClickListener {
+            highlight(btnCompleted)
+            scrapeAnimeGrid("$activeDomain/quick/finished?order_by=updated", "Selesai Tayang")
+        }
+        btnMovie.setOnClickListener {
+            highlight(btnMovie)
+            scrapeAnimeGrid("$activeDomain/quick/movie?order_by=latest", "Film Layar Lebar")
+        }
     }
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupScraperWebView() {
@@ -121,7 +149,7 @@ class MainActivity : AppCompatActivity() {
                         activeDomain = "${uri.scheme}://${uri.host}"
                     }
                 } catch (_: Exception) {}
-                scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
+                scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Sedang Tayang")
             }
         }
         scraperWebView.loadUrl("https://s2.kuramalink.app/")
@@ -129,6 +157,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String) {
         currentMode = "HOME"
+        currentTabUrl = pageUrl
+        currentTabTitle = headerTitle
         tvTitle.text = "Memuat..."
         var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
@@ -140,30 +170,28 @@ class MainActivity : AppCompatActivity() {
                         (function() {
                             var arr = [];
                             var seen = {};
-                            var links = document.querySelectorAll('a[href*="/anime/"], a[href*="/episode/"]');
-                            links.forEach(function(a) {
+                            var headings = document.querySelectorAll('#animeList h5 a, .product__item__text h5 a, h5 a[href*="/anime/"], h5 a[href*="/episode/"]');
+                            headings.forEach(function(a) {
                                 var href = a.href;
-                                if (!href || seen[href] || href.indexOf('#') !== -1) return;
-                                var card = a.closest('div[class*="item"], div[class*="col-"], article, li') || a.parentElement;
-                                var titleEl = card ? card.querySelector('h5, h6, h4, .title, [class*="title"]') : null;
-                                var title = titleEl ? titleEl.innerText.trim() : a.innerText.trim();
-                                var imgEl = card ? card.querySelector('img, [data-setbg], [style*="background-image"]') : null;
-                                var poster = '';
-                                if (imgEl) {
-                                    poster = imgEl.getAttribute('data-setbg') || imgEl.getAttribute('data-src') || imgEl.src || '';
-                                    if (!poster && imgEl.style && imgEl.style.backgroundImage) {
-                                        poster = imgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
-                                    }
+                                var title = a.innerText.trim();
+                                if (!href || !title || seen[href]) return;
+                                var card = a.parentElement;
+                                for (var step = 0; step < 4 && card; step++) {
+                                    if (card.querySelector('img, [data-setbg]')) break;
+                                    card = card.parentElement;
                                 }
-                                if (title && title.length > 2 && poster) {
+                                var poster = '';
+                                var ep = '';
+                                if (card) {
+                                    var pic = card.querySelector('[data-setbg]');
+                                    var img = card.querySelector('img');
+                                    poster = pic ? pic.getAttribute('data-setbg') : (img ? (img.getAttribute('data-src') || img.src) : '');
+                                    var epEl = card.querySelector('.ep, [class*="ep"]');
+                                    ep = epEl ? epEl.innerText.trim() : '';
+                                }
+                                if (poster) {
                                     seen[href] = true;
-                                    var epEl = card ? card.querySelector('[class*="ep"], span') : null;
-                                    arr.push({
-                                        title: title,
-                                        url: href,
-                                        poster: poster,
-                                        ep: epEl ? epEl.innerText.trim() : 'Ongoing'
-                                    });
+                                    arr.push({ title: title, url: href, poster: poster, ep: ep || 'Sub Indo' });
                                 }
                             });
                             return JSON.stringify({ title: document.title, items: arr });
@@ -184,7 +212,7 @@ class MainActivity : AppCompatActivity() {
                                         url = o.getString("url"),
                                         title = o.getString("title"),
                                         poster = o.getString("poster"),
-                                        subtitle = o.optString("ep", "Ongoing"),
+                                        subtitle = o.optString("ep", "Sub Indo"),
                                         isEpisode = false
                                     )
                                 )
@@ -201,12 +229,11 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
-                }, 3500)
+                }, 3000)
             }
         }
         scraperWebView.loadUrl(pageUrl)
     }
-
 
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
@@ -224,7 +251,7 @@ class MainActivity : AppCompatActivity() {
                             var links = document.querySelectorAll('a[href*="/episode/"]');
                             links.forEach(function(a) {
                                 var label = a.innerText.trim();
-                                if (label && !seen[a.href]) {
+                                if (label && label.length < 30 && !seen[a.href]) {
                                     seen[a.href] = true;
                                     arr.push({ title: label, url: a.href });
                                 }
@@ -244,7 +271,7 @@ class MainActivity : AppCompatActivity() {
                                         url = o.getString("url"),
                                         title = o.getString("title"),
                                         poster = anime.poster,
-                                        subtitle = "Klik untuk Putar",
+                                        subtitle = "Klik untuk Putar (360p)",
                                         isEpisode = true
                                     )
                                 )
@@ -255,7 +282,7 @@ class MainActivity : AppCompatActivity() {
                             openPlayer(anime.url, anime.title)
                         } else {
                             recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 1)
-                            recyclerView.adapter = AnimeAdapter(episodes) { ep -> openPlayer(ep.url, ep.title) }
+                            recyclerView.adapter = AnimeAdapter(episodes) { ep -> openPlayer(ep.url, "${anime.title} - ${ep.title}") }
                         }
                     }
                 }, 2000)
@@ -263,7 +290,6 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(anime.url)
     }
-
     private fun openPlayer(url: String, title: String) {
         tvTitle.text = title
         playerContainer.visibility = View.VISIBLE
@@ -277,12 +303,74 @@ class MainActivity : AppCompatActivity() {
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             setSupportMultipleWindows(false)
+            userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         }
         playerWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                 if (url == null) return true
-                val allowed = url.contains("kurama") || url.contains("drive") || url.contains("stream") || url.contains("mp4")
+                val allowed = url.contains("kurama") || url.contains("drive") || url.contains("stream") || url.contains("mp4") || url.contains("googlevideo")
                 return !allowed
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (url == null || url == "about:blank") return
+                // Bersihkan halaman: tampilkan HANYA player video, pilih 360p, lalu Auto-Play
+                val cleanAndPlayJs = """
+                    (function() {
+                        function cleanDOM() {
+                            var player = document.querySelector('#animeVideoPlayer, .anime__video__player, video, iframe[src*="stream"], iframe[src*="drive"]');
+                            if (!player) return false;
+                            document.querySelectorAll('header, footer, .header, .breadcrumb-option, ins, iframe[src*="ads"], [id*="chat"], [class*="chat"], [class*="banner"], [class*="iklan"]').forEach(function(el) {
+                                if (!el.contains(player)) el.remove();
+                            });
+                            document.body.style.background = '#000';
+                            document.body.style.margin = '0';
+                            document.body.style.padding = '0';
+                            document.body.style.overflow = 'hidden';
+                            player.style.position = 'fixed';
+                            player.style.top = '0';
+                            player.style.left = '0';
+                            player.style.width = '100vw';
+                            player.style.height = '100vh';
+                            player.style.zIndex = '999999';
+                            return true;
+                        }
+
+                        var tries = 0;
+                        var timer = setInterval(function() {
+                            tries++;
+                            cleanDOM();
+
+                            // Pilih resolusi 360p jika tersedia
+                            var qOpts = document.querySelectorAll('select option, button, a, li, span');
+                            for (var i = 0; i < qOpts.length; i++) {
+                                var txt = (qOpts[i].innerText || qOpts[i].textContent || '').trim();
+                                if (txt === '360p' || txt === '360P') {
+                                    if (qOpts[i].tagName === 'OPTION' && qOpts[i].parentElement) {
+                                        qOpts[i].parentElement.value = qOpts[i].value;
+                                        qOpts[i].parentElement.dispatchEvent(new Event('change'));
+                                    } else {
+                                        qOpts[i].click();
+                                    }
+                                    break;
+                                }
+                            }
+
+                            // Auto-Play video HTML5 atau tombol play
+                            var vid = document.querySelector('video');
+                            if (vid) {
+                                vid.muted = false;
+                                vid.play().catch(function(){});
+                            } else {
+                                var playBtn = document.querySelector('.plyr__control--overlaid, button[aria-label*="Play"], .vjs-big-play-button');
+                                if (playBtn) playBtn.click();
+                            }
+
+                            if (tries > 15) clearInterval(timer);
+                        }, 1000);
+                    })();
+                """.trimIndent()
+                playerWebView.evaluateJavascript(cleanAndPlayJs, null)
             }
         }
     }
@@ -300,10 +388,12 @@ class MainActivity : AppCompatActivity() {
     private fun toggleFullscreen() {
         isFullscreen = !isFullscreen
         val topBar = findViewById<View>(R.id.topBar)
+        val tabBar = findViewById<View>(R.id.tabBar)
         val params = playerContainer.layoutParams as RelativeLayout.LayoutParams
         if (isFullscreen) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             topBar.visibility = View.GONE
+            tabBar.visibility = View.GONE
             recyclerView.visibility = View.GONE
             adWebView.visibility = View.GONE
             adRefreshHandler.removeCallbacks(adRefreshRunnable)
@@ -311,6 +401,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             topBar.visibility = View.VISIBLE
+            tabBar.visibility = View.VISIBLE
             recyclerView.visibility = View.VISIBLE
             adWebView.visibility = View.VISIBLE
             params.height = (220 * resources.displayMetrics.density).toInt()
@@ -341,8 +432,9 @@ class MainActivity : AppCompatActivity() {
         } else if (playerContainer.visibility == View.VISIBLE) {
             playerWebView.loadUrl("about:blank")
             playerContainer.visibility = View.GONE
+            tvTitle.text = currentTabTitle
         } else if (currentMode == "DETAIL") {
-            scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Kaze Anime Ongoing")
+            scrapeAnimeGrid(currentTabUrl, currentTabTitle)
         } else {
             super.onBackPressed()
         }
