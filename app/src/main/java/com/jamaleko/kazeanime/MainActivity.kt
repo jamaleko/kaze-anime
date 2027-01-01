@@ -178,21 +178,25 @@ class MainActivity : AppCompatActivity() {
                             var lower = rawText.toLowerCase();
                             if (lower === 'lihat semua' || lower === 'lihat lebih lanjut' || lower === 'daftar anime' || lower === 'sedang tayang' || lower === 'selesai tayang' || lower === 'segera tayang' || lower === 'film layar lebar' || lower === 'donghua') return;
 
-                            var card = a.parentElement;
-                            for (var step = 0; step < 5 && card; step++) {
-                                if (card.querySelector('img, [data-setbg], [style*="background"]')) break;
-                                card = card.parentElement;
+                            // Cari poster HANYA di dalam tautan <a> itu sendiri atau 1 tingkat induknya
+                            var scope = a.querySelector('img, [data-setbg], [style*="background-image"]') ? a : a.parentElement;
+                            if (scope && !scope.querySelector('img, [data-setbg], [style*="background-image"]') && scope.parentElement) {
+                                // Pastikan induknya hanya punya 1 kartu anime (bukan seluruh list)
+                                if (scope.parentElement.querySelectorAll('a[href*="/anime/"], a[href*="/episode/"]').length <= 2) {
+                                    scope = scope.parentElement;
+                                }
                             }
+
                             var poster = '';
-                            if (card) {
-                                var pic = card.querySelector('[data-setbg]');
-                                var img = card.querySelector('img');
+                            if (scope) {
+                                var pic = scope.querySelector('[data-setbg]');
+                                var img = scope.querySelector('img');
                                 poster = pic ? pic.getAttribute('data-setbg') : '';
                                 if (!poster && img) {
                                     poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
                                 }
                                 if (!poster) {
-                                    var bgEl = card.querySelector('[style*="background-image"]');
+                                    var bgEl = scope.querySelector('[style*="background-image"]');
                                     if (bgEl) {
                                         poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
                                     }
@@ -253,6 +257,7 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(pageUrl)
     }
+
 
 
     private fun scrapeEpisodeList(anime: AnimeItem) {
@@ -334,34 +339,40 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || url == "about:blank") return
-                // Bersihkan halaman: tampilkan HANYA player video, pilih 360p, lalu Auto-Play
                 val cleanAndPlayJs = """
                     (function() {
-                        function cleanDOM() {
-                            var player = document.querySelector('#animeVideoPlayer, .anime__video__player, video, iframe[src*="stream"], iframe[src*="drive"]');
-                            if (!player) return false;
-                            document.querySelectorAll('header, footer, .header, .breadcrumb-option, ins, iframe[src*="ads"], [id*="chat"], [class*="chat"], [class*="banner"], [class*="iklan"]').forEach(function(el) {
-                                if (!el.contains(player)) el.remove();
+                        function isolateVideo() {
+                            var vid = document.querySelector('video');
+                            var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
+                            if (!target) return false;
+
+                            // Sembunyikan semua elemen kecuali jalur induk menuju target video
+                            document.querySelectorAll('body *').forEach(function(el) {
+                                if (el !== target && !el.contains(target) && !target.contains(el)) {
+                                    el.style.setProperty('display', 'none', 'important');
+                                }
                             });
+
+                            document.documentElement.style.background = '#000';
                             document.body.style.background = '#000';
                             document.body.style.margin = '0';
                             document.body.style.padding = '0';
                             document.body.style.overflow = 'hidden';
-                            player.style.position = 'fixed';
-                            player.style.top = '0';
-                            player.style.left = '0';
-                            player.style.width = '100vw';
-                            player.style.height = '100vh';
-                            player.style.zIndex = '999999';
+
+                            target.style.setProperty('position', 'fixed', 'important');
+                            target.style.setProperty('top', '0', 'important');
+                            target.style.setProperty('left', '0', 'important');
+                            target.style.setProperty('width', '100vw', 'important');
+                            target.style.setProperty('height', '100vh', 'important');
+                            target.style.setProperty('z-index', '999999', 'important');
+                            target.style.setProperty('background', '#000', 'important');
                             return true;
                         }
 
                         var tries = 0;
                         var timer = setInterval(function() {
                             tries++;
-                            cleanDOM();
-
-                            // Pilih resolusi 360p jika tersedia
+                            // Pilih 360p terlebih dahulu sebelum elemen lain disembunyikan
                             var qOpts = document.querySelectorAll('select option, button, a, li, span');
                             for (var i = 0; i < qOpts.length; i++) {
                                 var txt = (qOpts[i].innerText || qOpts[i].textContent || '').trim();
@@ -376,7 +387,8 @@ class MainActivity : AppCompatActivity() {
                                 }
                             }
 
-                            // Auto-Play video HTML5 atau tombol play
+                            isolateVideo();
+
                             var vid = document.querySelector('video');
                             if (vid) {
                                 vid.muted = false;
@@ -394,6 +406,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
+
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupAdWebView() {
