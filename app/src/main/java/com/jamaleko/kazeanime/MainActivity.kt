@@ -421,16 +421,13 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(anime.url)
     }
-        private var isInternalTap = false
+    private var isInternalTap = false
     private var loadingOverlayText: TextView? = null
-
     private fun openPlayer(url: String, title: String) {
         activePlayingSource = if (url.contains("otakudesu")) "OTAKUDESU" else "KURAMA"
-        isOtakudesuPaused = false
         tvTitle.text = title
         playerContainer.visibility = View.VISIBLE
 
-        // Sembunyikan WebView selama loading situs sumber & tampilkan layar hitam "Memuat video..."
         playerWebView.visibility = View.INVISIBLE
         if (loadingOverlayText == null) {
             loadingOverlayText = TextView(this).apply {
@@ -451,25 +448,6 @@ class MainActivity : AppCompatActivity() {
 
         playerWebView.onResume()
         playerWebView.loadUrl(url)
-    }
-
-    private fun tapCenterOfPlayer() {
-        playerWebView.post {
-            val w = playerWebView.width
-            val h = playerWebView.height
-            if (w <= 0 || h <= 0) return@post
-            val x = w / 2f
-            val y = h / 2f
-            isInternalTap = true
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
-            playerWebView.dispatchTouchEvent(down)
-            playerWebView.dispatchTouchEvent(up)
-            down.recycle()
-            up.recycle()
-            isInternalTap = false
-        }
     }
 
     private fun applyVideoQualityJs(targetHeight: String): String {
@@ -534,31 +512,11 @@ class MainActivity : AppCompatActivity() {
             })();
         """.trimIndent()
     }
-    private fun setupNativePlayerControls() {
-        val btnPlayPause = findViewById<Button>(R.id.btnPlayPause)
-        val btnQuality = findViewById<Button>(R.id.btnQuality)
 
-        btnPlayPause.setOnClickListener {
-            if (activePlayingSource == "OTAKUDESU") {
-                isOtakudesuPaused = !isOtakudesuPaused
-                if (isOtakudesuPaused) {
-                    tapCenterOfPlayer()
-                    playerWebView.onPause()
-                    btnPlayPause.text = "Play"
-                } else {
-                    playerWebView.onResume()
-                    tapCenterOfPlayer()
-                    btnPlayPause.text = "Pause"
-                }
-            } else {
-                playerWebView.evaluateJavascript(
-                    "(function(){ var v = document.querySelector('video'); if(!v) return 'NO'; if(v.paused){ v.play(); return 'PLAYING'; } else { v.pause(); return 'PAUSED'; } })();"
-                ) { res ->
-                    if (res?.contains("PAUSED") == true) btnPlayPause.text = "Play"
-                    else if (res?.contains("PLAYING") == true) btnPlayPause.text = "Pause"
-                }
-            }
-        }
+    private fun setupNativePlayerControls() {
+        // Sembunyikan tombol Pause native agar user memakai kontrol Play/Pause bawaan player web
+        findViewById<Button>(R.id.btnPlayPause).visibility = View.GONE
+        val btnQuality = findViewById<Button>(R.id.btnQuality)
 
         btnQuality.setOnClickListener {
             val qualities = arrayOf("360p", "480p", "720p")
@@ -577,12 +535,8 @@ class MainActivity : AppCompatActivity() {
                         Handler(Looper.getMainLooper()).postDelayed({
                             if (activePlayingSource == "OTAKUDESU") {
                                 btnQuality.text = qualities[which]
-                                isOtakudesuPaused = false
-                                findViewById<Button>(R.id.btnPlayPause).text = "Pause"
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
-                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 1800)
-                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 4200)
                             } else {
                                 playerWebView.evaluateJavascript(
                                     "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
@@ -596,8 +550,7 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
     }
-
-    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
         playerWebView.settings.apply {
             javaScriptEnabled = true
@@ -607,12 +560,8 @@ class MainActivity : AppCompatActivity() {
             userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         }
 
-        // Kunci semua sentuhan jari user pada layar player (hanya ketukan internal aplikasi yang diizinkan)
-        playerWebView.setOnTouchListener { _, _ -> !isInternalTap }
-
         playerWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                // Izinkan semua iframe mirror (termasuk mirror baru masa depan), blokir redirect halaman utama
                 if (request != null && !request.isForMainFrame) return false
                 val url = request?.url?.toString() ?: return true
                 return !(url.contains("kurama") || url.contains("otakudesu"))
@@ -620,9 +569,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || url == "about:blank") return
-                val btnPlayPause = findViewById<Button>(R.id.btnPlayPause)
                 val btnQuality = findViewById<Button>(R.id.btnQuality)
-                btnPlayPause.text = "Pause"
                 btnQuality.text = "360p..."
 
                 val isolateJs = """
@@ -632,16 +579,23 @@ class MainActivity : AppCompatActivity() {
                             if (txt === 'tutup iklan' || txt === 'close' || txt === 'x close') el.click();
                         });
                         var vid = document.querySelector('video');
-                        var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
+                        var target = vid
+                            ? (vid.closest('.plyr, .video-js, [id*="player"], [class*="player"]') || vid.parentElement || vid)
+                            : document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
                         if (!target) return false;
+
                         document.querySelectorAll('body *').forEach(function(el) {
-                            if (el !== target && !el.contains(target) && !target.contains(el)) el.style.setProperty('display', 'none', 'important');
+                            if (el !== target && !el.contains(target) && !target.contains(el)) {
+                                el.style.setProperty('display', 'none', 'important');
+                            }
                         });
+
                         document.documentElement.style.background = '#000';
                         document.body.style.background = '#000';
                         document.body.style.margin = '0';
                         document.body.style.padding = '0';
                         document.body.style.overflow = 'hidden';
+
                         target.style.setProperty('position', 'fixed', 'important');
                         target.style.setProperty('top', '0', 'important');
                         target.style.setProperty('left', '0', 'important');
@@ -649,7 +603,20 @@ class MainActivity : AppCompatActivity() {
                         target.style.setProperty('height', '100vh', 'important');
                         target.style.setProperty('z-index', '999999', 'important');
                         target.style.setProperty('background', '#000', 'important');
-                        if (vid) { vid.muted = false; vid.play().catch(function(){}); }
+
+                        if (vid) {
+                            vid.controls = true;
+                            vid.muted = false;
+                            vid.style.setProperty('width', '100%', 'important');
+                            vid.style.setProperty('height', '100%', 'important');
+                            vid.play().catch(function(){});
+                        }
+                        target.querySelectorAll('.plyr__controls, .vjs-control-bar, [class*="control"]').forEach(function(ctrl) {
+                            ctrl.style.setProperty('display', 'flex', 'important');
+                            ctrl.style.setProperty('opacity', '1', 'important');
+                            ctrl.style.setProperty('visibility', 'visible', 'important');
+                            ctrl.style.setProperty('z-index', '1000000', 'important');
+                        });
                         return true;
                     })();
                 """.trimIndent()
@@ -667,7 +634,6 @@ class MainActivity : AppCompatActivity() {
                                     qualityApplied = true
                                     if (activePlayingSource == "OTAKUDESU") btnQuality.text = "360p"
                                 } else if (activePlayingSource == "OTAKUDESU" && tries >= 3 && !fallback480Tried) {
-                                    // Auto-fallback ke 480p jika mirror 360p kosong/mati (seperti Barakamon)
                                     fallback480Tried = true
                                     playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res480 ->
                                         if (res480?.contains("OK") == true) {
@@ -681,16 +647,7 @@ class MainActivity : AppCompatActivity() {
 
                         playerWebView.evaluateJavascript(isolateJs) { isolated ->
                             val ready = isolated?.contains("true") == true
-                            if (ready && !playerRevealed) {
-                                playerRevealed = true
-                                loadingOverlayText?.visibility = View.GONE
-                                playerWebView.visibility = View.VISIBLE
-                                if (activePlayingSource == "OTAKUDESU") {
-                                    // Multi-tap otomatis (detik ke-2 dan ke-5) untuk mirror lambat seperti Filedon
-                                    handler.postDelayed({ if (!isOtakudesuPaused) tapCenterOfPlayer() }, 2000)
-                                    handler.postDelayed({ if (!isOtakudesuPaused) tapCenterOfPlayer() }, 5000)
-                                }
-                            } else if (!ready && tries >= 10 && !playerRevealed) {
+                            if ((ready || tries >= 10) && !playerRevealed) {
                                 playerRevealed = true
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
@@ -762,7 +719,6 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         adRefreshHandler.removeCallbacks(adRefreshRunnable)
-        playerWebView.onPause()
     }
 
     override fun onBackPressed() {
