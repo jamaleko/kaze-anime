@@ -592,16 +592,21 @@ class MainActivity : AppCompatActivity() {
                 val btnQuality = findViewById<Button>(R.id.btnQuality)
                 btnQuality.text = "360p..."
 
-                val isolateJs = """
+                    val isolateJs = """
                     (function() {
                         document.querySelectorAll('a, button, div, span').forEach(function(el) {
                             var txt = (el.innerText || '').trim().toLowerCase();
                             if (txt === 'tutup iklan' || txt === 'close' || txt === 'x close') el.click();
                         });
                         var vid = document.querySelector('video');
+                        var ifr = document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
+                        if (ifr) {
+                            var s = (ifr.getAttribute('src') || '').trim();
+                            if (!s || s === 'about:blank') ifr = null;
+                        }
                         var target = vid
                             ? (vid.closest('.plyr, .video-js, [id*="player"], [class*="player"]') || vid.parentElement || vid)
-                            : document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
+                            : ifr;
                         if (!target) return false;
 
                         document.querySelectorAll('body *').forEach(function(el) {
@@ -653,32 +658,29 @@ class MainActivity : AppCompatActivity() {
                                 if (res?.contains("OK") == true) {
                                     qualityApplied = true
                                     if (activePlayingSource == "OTAKUDESU") btnQuality.text = "360p"
-                                } else if (activePlayingSource == "OTAKUDESU" && tries >= 3 && !fallback480Tried) {
-                                    fallback480Tried = true
-                                    playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res480 ->
-                                        if (res480?.contains("OK") == true) {
-                                            qualityApplied = true
-                                            btnQuality.text = "480p"
-                                        }
-                                    }
                                 }
                             }
                         }
 
                         playerWebView.evaluateJavascript(isolateJs) { isolated ->
                             val ready = isolated?.contains("true") == true
+                            if (!ready && activePlayingSource == "OTAKUDESU" && tries == 5 && !fallback480Tried) {
+                                // Jika 360p kosong/broken sampai detik ke-5, otomatis pindah ke 480p
+                                fallback480Tried = true
+                                playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res480 ->
+                                    if (res480?.contains("OK") == true) btnQuality.text = "480p"
+                                }
+                            }
                             if ((ready || tries >= 10) && !playerRevealed) {
                                 playerRevealed = true
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
                                 if (activePlayingSource == "OTAKUDESU") {
-                                    // Auto-play untuk semua mirror (odcdn, filedon, vidhide, dll)
                                     handler.postDelayed({ tapCenterOfPlayer() }, 1500)
                                     handler.postDelayed({ tapCenterOfPlayer() }, 4000)
                                 }
                             }
                         }
-
 
                         if (activePlayingSource == "KURAMA") {
                             playerWebView.evaluateJavascript(
@@ -693,6 +695,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 handler.postDelayed(poller, 1000)
+
             }
         }
     }
