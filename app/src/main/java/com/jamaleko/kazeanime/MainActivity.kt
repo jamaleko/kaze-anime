@@ -27,10 +27,8 @@ data class AnimeItem(
 
 class MainActivity : AppCompatActivity() {
 
-    // TEMPEL KODE ADSTERRA 320x50 ANDA DI SINI
     private val adsterraScriptHtml = """
         <html><body style="margin:0;padding:0;background:#000;">
-        <!-- TEMPEL SKRIP ADSTERRA ANDA DI SINI -->
         <script>
           atOptions = {
             'key' : 'fa68e46c954bbdf6187f421c5ba3e2ba',
@@ -44,7 +42,11 @@ class MainActivity : AppCompatActivity() {
         </body></html>
     """.trimIndent()
 
-    private var activeDomain = "https://kuramanime.bet"
+    private var currentSource = "KURAMA" // "KURAMA" atau "OTAKUDESU"
+    private var kuramaDomain = "https://kuramanime.bet"
+    private var otakudesuDomain = "https://otakudesu.host"
+    private var isOtakudesuResolved = false
+
     private lateinit var recyclerView: RecyclerView
     private lateinit var playerContainer: FrameLayout
     private lateinit var playerWebView: WebView
@@ -88,18 +90,42 @@ class MainActivity : AppCompatActivity() {
         setupNativePlayerControls()
         setupCategoryTabs()
 
+        // Ketuk judul header untuk mengganti server (Kuramanime / Otakudesu)
+        tvTitle.setOnClickListener { showServerSwitcherDialog() }
+
         etSearch.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 val q = etSearch.text.toString().trim()
                 if (q.isNotEmpty()) {
                     val encoded = URLEncoder.encode(q, "UTF-8")
-                    scrapeAnimeGrid("$activeDomain/anime?order_by=latest&search=$encoded", "Cari: $q")
+                    val searchUrl = if (currentSource == "KURAMA") {
+                        "$kuramaDomain/anime?order_by=latest&search=$encoded"
+                    } else {
+                        "$otakudesuDomain/?s=$encoded&post_type=anime"
+                    }
+                    scrapeAnimeGrid(searchUrl, "Cari: $q")
                 }
                 true
             } else false
         }
 
         resolveDomainAndLoadHome()
+    }
+
+    private fun showServerSwitcherDialog() {
+        val servers = arrayOf("Server 1: Kuramanime", "Server 2: Otakudesu (Auto-Domain)")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Pilih Sumber Anime")
+            .setItems(servers) { _, which ->
+                if (which == 0) {
+                    currentSource = "KURAMA"
+                    resolveDomainAndLoadHome()
+                } else {
+                    currentSource = "OTAKUDESU"
+                    resolveOtakudesuAndLoadHome()
+                }
+            }
+            .show()
     }
 
     private fun setupCategoryTabs() {
@@ -114,17 +140,21 @@ class MainActivity : AppCompatActivity() {
 
         btnOngoing.setOnClickListener {
             highlight(btnOngoing)
-            scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Sedang Tayang")
+            val url = if (currentSource == "KURAMA") "$kuramaDomain/quick/ongoing?order_by=updated" else "$otakudesuDomain/ongoing-anime/"
+            scrapeAnimeGrid(url, "Sedang Tayang")
         }
         btnCompleted.setOnClickListener {
             highlight(btnCompleted)
-            scrapeAnimeGrid("$activeDomain/quick/finished?order_by=updated", "Selesai Tayang")
+            val url = if (currentSource == "KURAMA") "$kuramaDomain/quick/finished?order_by=updated" else "$otakudesuDomain/complete-anime/"
+            scrapeAnimeGrid(url, "Selesai Tayang")
         }
         btnMovie.setOnClickListener {
             highlight(btnMovie)
-            scrapeAnimeGrid("$activeDomain/quick/movie?order_by=latest", "Film Layar Lebar")
+            val url = if (currentSource == "KURAMA") "$kuramaDomain/quick/movie?order_by=latest" else "$otakudesuDomain/?s=movie&post_type=anime"
+            scrapeAnimeGrid(url, "Film Layar Lebar")
         }
     }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupScraperWebView() {
         scraperWebView = WebView(this)
@@ -135,9 +165,9 @@ class MainActivity : AppCompatActivity() {
             userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         }
     }
-
     private fun resolveDomainAndLoadHome() {
-        tvTitle.text = "Menghubungkan..."
+        currentSource = "KURAMA"
+        tvTitle.text = "Menghubungkan Kurama..."
         var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -147,26 +177,66 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val uri = android.net.Uri.parse(url)
                     if (!uri.host.isNullOrEmpty()) {
-                        activeDomain = "${uri.scheme}://${uri.host}"
+                        kuramaDomain = "${uri.scheme}://${uri.host}"
                     }
                 } catch (_: Exception) {}
-                scrapeAnimeGrid("$activeDomain/quick/ongoing?order_by=updated", "Sedang Tayang")
+                scrapeAnimeGrid("$kuramaDomain/quick/ongoing?order_by=updated", "Sedang Tayang", allowAutoFallback = true)
             }
         }
-        scraperWebView.loadUrl("https://s2.kuramalink.app/")
+        scraperWebView.loadUrl("https://kuramalink.app")
     }
 
-    private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String) {
+    private fun resolveOtakudesuAndLoadHome() {
+        currentSource = "OTAKUDESU"
+        if (isOtakudesuResolved) {
+            scrapeAnimeGrid("$otakudesuDomain/ongoing-anime/", "Sedang Tayang")
+            return
+        }
+        tvTitle.text = "Mencari domain Otakudesu..."
+        var handled = false
+        scraperWebView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                if (url == null || !url.contains("otakudesu.io")) return
+                if (handled) return
+                handled = true
+                val findDomainJs = """
+                    (function() {
+                        var links = document.querySelectorAll('a[href^="http"]');
+                        for (var i = 0; i < links.length; i++) {
+                            var h = links[i].href;
+                            if (h.indexOf('otakudesu') !== -1 && h.indexOf('otakudesu.io') === -1) {
+                                return h;
+                            }
+                        }
+                        return '';
+                    })();
+                """.trimIndent()
+                scraperWebView.evaluateJavascript(findDomainJs) { raw ->
+                    val found = raw?.replace("\"", "")?.trim()?.trimEnd('/') ?: ""
+                    if (found.startsWith("http")) {
+                        otakudesuDomain = found
+                    }
+                    isOtakudesuResolved = true
+                    scrapeAnimeGrid("$otakudesuDomain/ongoing-anime/", "Sedang Tayang")
+                }
+            }
+        }
+        scraperWebView.loadUrl("https://otakudesu.io")
+    }
+
+    private fun scrapeAnimeGrid(pageUrl: String, headerTitle: String, allowAutoFallback: Boolean = false) {
         currentMode = "HOME"
         currentTabUrl = pageUrl
-        currentTabTitle = headerTitle
+        currentTabTitle = "$headerTitle [${if (currentSource == "KURAMA") "S1" else "S2"}]"
         tvTitle.text = "Memuat..."
         var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (handled) return
                 handled = true
-                val js = """
+
+                val js = if (currentSource == "KURAMA") {
+                    """
                     (function() {
                         var arr = [];
                         var seen = {};
@@ -179,28 +249,21 @@ class MainActivity : AppCompatActivity() {
                             var lower = rawText.toLowerCase();
                             if (lower === 'lihat semua' || lower === 'lihat lebih lanjut' || lower === 'daftar anime' || lower === 'sedang tayang' || lower === 'selesai tayang' || lower === 'segera tayang' || lower === 'film layar lebar' || lower === 'donghua') return;
 
-                            // Cari poster HANYA di dalam tautan <a> itu sendiri atau 1 tingkat induknya
                             var scope = a.querySelector('img, [data-setbg], [style*="background-image"]') ? a : a.parentElement;
                             if (scope && !scope.querySelector('img, [data-setbg], [style*="background-image"]') && scope.parentElement) {
-                                // Pastikan induknya hanya punya 1 kartu anime (bukan seluruh list)
                                 if (scope.parentElement.querySelectorAll('a[href*="/anime/"], a[href*="/episode/"]').length <= 2) {
                                     scope = scope.parentElement;
                                 }
                             }
-
                             var poster = '';
                             if (scope) {
                                 var pic = scope.querySelector('[data-setbg]');
                                 var img = scope.querySelector('img');
                                 poster = pic ? pic.getAttribute('data-setbg') : '';
-                                if (!poster && img) {
-                                    poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
-                                }
+                                if (!poster && img) poster = img.getAttribute('data-src') || img.getAttribute('data-lazy-src') || img.src || '';
                                 if (!poster) {
                                     var bgEl = scope.querySelector('[style*="background-image"]');
-                                    if (bgEl) {
-                                        poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
-                                    }
+                                    if (bgEl) poster = bgEl.style.backgroundImage.replace(/url\(['"]?(.*?)['"]?\)/i, '$1');
                                 }
                             }
                             seen[href] = true;
@@ -208,7 +271,32 @@ class MainActivity : AppCompatActivity() {
                         });
                         return JSON.stringify({ title: document.title, items: arr });
                     })();
-                """.trimIndent()
+                    """.trimIndent()
+                } else {
+                    """
+                    (function() {
+                        var arr = [];
+                        var seen = {};
+                        var cards = document.querySelectorAll('.venz ul li, ul.chivsrc li');
+                        cards.forEach(function(li) {
+                            var a = li.querySelector('.thumb a, h2 a, a[href*="/anime/"]');
+                            if (!a) return;
+                            var href = a.href;
+                            if (!href || seen[href]) return;
+                            var titleEl = li.querySelector('h2.jdlflm, h2 a, .jdlflm');
+                            var rawText = (titleEl ? titleEl.innerText : a.innerText || '').replace(/\s+/g, ' ').trim();
+                            if (!rawText) return;
+                            var img = li.querySelector('img');
+                            var poster = img ? (img.getAttribute('data-src') || img.src || '') : '';
+                            var epEl = li.querySelector('.epz');
+                            var epText = epEl ? epEl.innerText.trim() : 'Sub Indo';
+                            seen[href] = true;
+                            arr.push({ title: rawText, url: href, poster: poster, ep: epText });
+                        });
+                        return JSON.stringify({ title: document.title, items: arr });
+                    })();
+                    """.trimIndent()
+                }
 
                 var attempts = 0
                 val handler = Handler(Looper.getMainLooper())
@@ -238,7 +326,11 @@ class MainActivity : AppCompatActivity() {
                             } catch (_: Exception) {}
 
                             if (list.isNotEmpty() || attempts >= 5) {
-                                tvTitle.text = if (list.isEmpty()) "Kosong ($webTitle)" else headerTitle
+                                if (list.isEmpty() && allowAutoFallback && currentSource == "KURAMA") {
+                                    resolveOtakudesuAndLoadHome()
+                                    return@evaluateJavascript
+                                }
+                                tvTitle.text = if (list.isEmpty()) "Kosong ($webTitle) [Tap ganti server]" else currentTabTitle
                                 recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 2)
                                 recyclerView.adapter = AnimeAdapter(list) { item ->
                                     if (item.url.contains("/episode/")) {
@@ -258,7 +350,6 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(pageUrl)
     }
-
     private fun scrapeEpisodeList(anime: AnimeItem) {
         currentMode = "DETAIL"
         tvTitle.text = "Memuat episode..."
@@ -267,13 +358,15 @@ class MainActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (handled) return
                 handled = true
-                // Klik tombol "DAFTAR EPISODE" otomatis agar daftar episode muncul di DOM
-                scraperWebView.evaluateJavascript(
-                    "(function(){ var btn = document.querySelector('#episodeLists, a[id*=\"episode\"], button[id*=\"episode\"]'); if(btn) btn.click(); })();",
-                    null
-                )
+                if (currentSource == "KURAMA") {
+                    scraperWebView.evaluateJavascript(
+                        "(function(){ var btn = document.querySelector('#episodeLists, a[id*=\"episode\"], button[id*=\"episode\"]'); if(btn) btn.click(); })();",
+                        null
+                    )
+                }
                 Handler(Looper.getMainLooper()).postDelayed({
-                    val js = """
+                    val js = if (currentSource == "KURAMA") {
+                        """
                         (function() {
                             var arr = [];
                             var seen = {};
@@ -288,7 +381,29 @@ class MainActivity : AppCompatActivity() {
                             });
                             return JSON.stringify(arr);
                         })();
-                    """.trimIndent()
+                        """.trimIndent()
+                    } else {
+                        """
+                        (function() {
+                            var arr = [];
+                            var seen = {};
+                            var lists = document.querySelectorAll('.episodelist');
+                            var targetList = lists.length > 1 ? lists[1] : lists[0];
+                            var links = (targetList || document).querySelectorAll('ul li a[href*="/episode/"]');
+                            links.forEach(function(a) {
+                                var href = a.href;
+                                var label = (a.innerText || a.textContent || '').replace(/\s+/g, ' ').trim();
+                                var m = label.match(/Episode\s*\d+/i);
+                                var shortLabel = m ? m[0] : label;
+                                if (href && shortLabel && !seen[href]) {
+                                    seen[href] = true;
+                                    arr.push({ title: shortLabel, url: href });
+                                }
+                            });
+                            return JSON.stringify(arr.reverse());
+                        })();
+                        """.trimIndent()
+                    }
                     scraperWebView.evaluateJavascript(js) { raw ->
                         val episodes = mutableListOf<AnimeItem>()
                         try {
@@ -311,17 +426,15 @@ class MainActivity : AppCompatActivity() {
                         if (episodes.isEmpty()) {
                             openPlayer(anime.url, anime.title)
                         } else {
-                            // Tampilkan daftar episode native di bawah player (3 kolom tombol episode)
                             recyclerView.layoutManager = GridLayoutManager(this@MainActivity, 3)
                             recyclerView.adapter = AnimeAdapter(episodes) { ep ->
                                 openPlayer(ep.url, "${anime.title} - ${ep.title}")
                             }
-                            // Langsung otomatis putar episode pertama tanpa menunggu klik lagi
                             val firstEp = episodes.first()
                             openPlayer(firstEp.url, "${anime.title} - ${firstEp.title}")
                         }
                     }
-                }, 2500)
+                }, 2000)
             }
         }
         scraperWebView.loadUrl(anime.url)
@@ -332,14 +445,32 @@ class MainActivity : AppCompatActivity() {
         playerContainer.visibility = View.VISIBLE
         playerWebView.loadUrl(url)
     }
-
     private fun applyVideoQualityJs(targetHeight: String): String {
+        if (currentSource == "OTAKUDESU") {
+            return """
+                (function() {
+                    var box = document.querySelector('ul.m${targetHeight}p, .mirrorstream ul.m${targetHeight}p');
+                    if (!box) return 'WAIT';
+                    var links = box.querySelectorAll('li a');
+                    if (!links.length) return 'WAIT';
+                    var chosen = links[0];
+                    for (var i = 0; i < links.length; i++) {
+                        var name = (links[i].innerText || '').toLowerCase();
+                        if (name.indexOf('odcdn') !== -1 || name.indexOf('odstream') !== -1 || name.indexOf('mega') !== -1 || name.indexOf('desu') !== -1) {
+                            chosen = links[i];
+                            break;
+                        }
+                    }
+                    chosen.click();
+                    return 'OK';
+                })();
+            """.trimIndent()
+        }
+
         return """
             (function() {
                 var h = '$targetHeight';
                 var changed = false;
-
-                // 1. Klik langsung tombol kualitas internal Plyr (value="360" / "480" / "720")
                 var plyrBtns = document.querySelectorAll('[data-plyr="quality"]');
                 for (var i = 0; i < plyrBtns.length; i++) {
                     var val = String(plyrBtns[i].value || plyrBtns[i].getAttribute('value') || '').trim();
@@ -350,8 +481,6 @@ class MainActivity : AppCompatActivity() {
                         break;
                     }
                 }
-
-                // 2. Cek dropdown <select> kualitas jika ada
                 if (!changed) {
                     var selects = document.querySelectorAll('select');
                     for (var s = 0; s < selects.length; s++) {
@@ -366,8 +495,6 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-
-                // 3. Paksa ganti atribut src <video> ke <source size="360"> jika masih belum berubah
                 var vid = document.querySelector('video');
                 if (vid) {
                     var sources = vid.querySelectorAll('source');
@@ -397,11 +524,8 @@ class MainActivity : AppCompatActivity() {
             playerWebView.evaluateJavascript(
                 "(function(){ var v = document.querySelector('video'); if(!v) return 'NO'; if(v.paused){ v.play(); return 'PLAYING'; } else { v.pause(); return 'PAUSED'; } })();"
             ) { res ->
-                if (res?.contains("PAUSED") == true) {
-                    btnPlayPause.text = "Play"
-                } else if (res?.contains("PLAYING") == true) {
-                    btnPlayPause.text = "Pause"
-                }
+                if (res?.contains("PAUSED") == true) btnPlayPause.text = "Play"
+                else if (res?.contains("PLAYING") == true) btnPlayPause.text = "Pause"
             }
         }
 
@@ -415,10 +539,14 @@ class MainActivity : AppCompatActivity() {
                     btnQuality.text = "Set ${qualities[which]}..."
                     playerWebView.evaluateJavascript(applyVideoQualityJs(chosenHeight)) {
                         Handler(Looper.getMainLooper()).postDelayed({
-                            playerWebView.evaluateJavascript(
-                                "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
-                            ) { realRes ->
-                                btnQuality.text = realRes?.replace("\"", "") ?: qualities[which]
+                            if (currentSource == "OTAKUDESU") {
+                                btnQuality.text = qualities[which]
+                            } else {
+                                playerWebView.evaluateJavascript(
+                                    "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
+                                ) { realRes ->
+                                    btnQuality.text = realRes?.replace("\"", "") ?: qualities[which]
+                                }
                             }
                         }, 1500)
                     }
@@ -426,7 +554,6 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
     }
-
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
         playerWebView.settings.apply {
@@ -439,7 +566,9 @@ class MainActivity : AppCompatActivity() {
         playerWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                 if (url == null) return true
-                val allowed = url.contains("kurama") || url.contains("drive") || url.contains("stream") || url.contains("mp4") || url.contains("googlevideo")
+                val allowed = url.contains("kurama") || url.contains("otakudesu") || url.contains("drive") ||
+                    url.contains("stream") || url.contains("mp4") || url.contains("googlevideo") ||
+                    url.contains("odcdn") || url.contains("vidhide") || url.contains("mega") || url.contains("desu")
                 return !allowed
             }
 
@@ -453,7 +582,7 @@ class MainActivity : AppCompatActivity() {
                 val isolateJs = """
                     (function() {
                         var vid = document.querySelector('video');
-                        var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
+                        var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"], iframe[src*="odcdn"], iframe[src*="vidhide"], iframe[src*="mega"]');
                         if (!target) return false;
 
                         document.querySelectorAll('body *').forEach(function(el) {
@@ -490,37 +619,33 @@ class MainActivity : AppCompatActivity() {
                 val poller = object : Runnable {
                     override fun run() {
                         tries++
-                        playerWebView.evaluateJavascript(isolateJs, null)
-
                         if (!qualityApplied) {
                             playerWebView.evaluateJavascript(applyVideoQualityJs("360")) { res ->
                                 if (res?.contains("OK") == true) {
                                     qualityApplied = true
+                                    if (currentSource == "OTAKUDESU") btnQuality.text = "360p"
                                 }
                             }
                         }
 
-                        // Perbarui teks tombol dengan resolusi video nyata (v.videoHeight)
-                        playerWebView.evaluateJavascript(
-                            "(function(){ var v = document.querySelector('video'); return v && v.videoHeight > 0 ? v.videoHeight + 'p' : ''; })();"
-                        ) { realRes ->
-                            val clean = realRes?.replace("\"", "") ?: ""
-                            if (clean.isNotEmpty()) {
-                                btnQuality.text = clean
+                        playerWebView.evaluateJavascript(isolateJs, null)
+
+                        if (currentSource == "KURAMA") {
+                            playerWebView.evaluateJavascript(
+                                "(function(){ var v = document.querySelector('video'); return v && v.videoHeight > 0 ? v.videoHeight + 'p' : ''; })();"
+                            ) { realRes ->
+                                val clean = realRes?.replace("\"", "") ?: ""
+                                if (clean.isNotEmpty()) btnQuality.text = clean
                             }
                         }
 
-                        if (tries < 12) {
-                            handler.postDelayed(this, 1000)
-                        }
+                        if (tries < 12) handler.postDelayed(this, 1000)
                     }
                 }
                 handler.postDelayed(poller, 1000)
             }
         }
     }
-
-
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupAdWebView() {
