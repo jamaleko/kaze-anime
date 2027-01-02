@@ -46,7 +46,8 @@ class MainActivity : AppCompatActivity() {
     private var otakudesuDomain = "https://otakudesu.host"
     private var isKuramaOnline = false
     private var activePlayingSource = "KURAMA"
-    private var isOtakudesuPaused = false
+    private var currentOtakuQuality = "360"
+    private var autoFallbackTriggered = false
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var playerContainer: FrameLayout
@@ -55,6 +56,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scraperWebView: WebView
     private lateinit var tvTitle: TextView
     private lateinit var etSearch: EditText
+    private var loadingOverlayText: TextView? = null
 
     private var currentMode = "HOME"
     private var currentCategory = "ONGOING"
@@ -145,6 +147,7 @@ class MainActivity : AppCompatActivity() {
             userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         }
     }
+
     private fun resolveBothDomainsAndLoadHome() {
         tvTitle.text = "Menghubungkan server..."
         var step = 0
@@ -234,6 +237,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
     private fun scrapeSingleSource(pageUrl: String, source: String, onDone: (List<AnimeItem>) -> Unit) {
         var handled = false
         scraperWebView.webViewClient = object : WebViewClient() {
@@ -421,8 +425,7 @@ class MainActivity : AppCompatActivity() {
         }
         scraperWebView.loadUrl(anime.url)
     }
-    private var isInternalTap = false
-    private var loadingOverlayText: TextView? = null
+
     private fun openPlayer(url: String, title: String) {
         activePlayingSource = if (url.contains("otakudesu")) "OTAKUDESU" else "KURAMA"
         tvTitle.text = title
@@ -450,6 +453,47 @@ class MainActivity : AppCompatActivity() {
         playerWebView.loadUrl(url)
     }
 
+    private fun tapCenterOfPlayer() {
+        playerWebView.post {
+            val w = playerWebView.width
+            val h = playerWebView.height
+            if (w <= 0 || h <= 0) return@post
+            val x = w / 2f
+            val y = h / 2f
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
+            playerWebView.dispatchTouchEvent(down)
+            playerWebView.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    private fun triggerOtakuAutoPlay() {
+        val handler = Handler(Looper.getMainLooper())
+        // Pola universal 3 ketukan: 2 ketukan cepat + 1 ketukan final Play
+        handler.postDelayed({ tapCenterOfPlayer() }, 1800)
+        handler.postDelayed({ tapCenterOfPlayer() }, 1930)
+        handler.postDelayed({ tapCenterOfPlayer() }, 2550)
+    }
+
+    private fun switchOtakuTo480p() {
+        if (autoFallbackTriggered) return
+        autoFallbackTriggered = true
+        currentOtakuQuality = "480"
+        runOnUiThread {
+            val btnQuality = findViewById<Button>(R.id.btnQuality)
+            btnQuality.text = "480p..."
+            playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res ->
+                if (res?.contains("OK") == true) {
+                    btnQuality.text = "480p"
+                    triggerOtakuAutoPlay()
+                }
+            }
+        }
+    }
+
     private fun applyVideoQualityJs(targetHeight: String): String {
         if (activePlayingSource == "OTAKUDESU") {
             return """
@@ -461,6 +505,7 @@ class MainActivity : AppCompatActivity() {
                     function score(a) {
                         var t = (a.innerText || '').toLowerCase();
                         if (t.indexOf('mega') !== -1) return 99;
+                        if (t.indexOf('filedon') !== -1) return 50;
                         if (t.indexOf('odcdn') !== -1 || t.indexOf('odstream') !== -1 || t.indexOf('desu') !== -1 || t.indexOf('otaku') !== -1) return 1;
                         if (t.indexOf('vidhide') !== -1) return 4;
                         return 2;
@@ -513,26 +558,6 @@ class MainActivity : AppCompatActivity() {
         """.trimIndent()
     }
 
-    private var currentOtakuQuality = "360"
-    private var autoFallbackTriggered = false
-
-    private fun tapCenterOfPlayer() {
-        playerWebView.post {
-            val w = playerWebView.width
-            val h = playerWebView.height
-            if (w <= 0 || h <= 0) return@post
-            val x = w / 2f
-            val y = h / 2f
-            val now = SystemClock.uptimeMillis()
-            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
-            val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
-            playerWebView.dispatchTouchEvent(down)
-            playerWebView.dispatchTouchEvent(up)
-            down.recycle()
-            up.recycle()
-        }
-    }
-
     private fun setupNativePlayerControls() {
         findViewById<Button>(R.id.btnPlayPause).visibility = View.GONE
         val btnQuality = findViewById<Button>(R.id.btnQuality)
@@ -557,8 +582,7 @@ class MainActivity : AppCompatActivity() {
                                 btnQuality.text = qualities[which]
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
-                                // Cukup 1x ketukan agar tidak ter-pause ulang
-                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 2000)
+                                triggerOtakuAutoPlay()
                             } else {
                                 playerWebView.evaluateJavascript(
                                     "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
@@ -585,9 +609,25 @@ class MainActivity : AppCompatActivity() {
 
         playerWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                if (request != null && !request.isForMainFrame) return false
                 val url = request?.url?.toString() ?: return true
-                return !(url.contains("kurama") || url.contains("otakudesu"))
+                val isAd = url.contains("qq") || url.contains("slot") || url.contains("bet") ||
+                    url.contains("shopee") || url.contains("lazada") || url.contains("tokopedia") ||
+                    url.contains("bauval") || url.contains("adsterra") || url.contains("pop")
+                if (isAd) return true
+                if (request.isForMainFrame) {
+                    return !(url.contains("kurama") || url.contains("otakudesu"))
+                }
+                return false
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (activePlayingSource == "OTAKUDESU" && request?.isForMainFrame == false && currentOtakuQuality == "360") {
+                    switchOtakuTo480p()
+                }
             }
 
             override fun onReceivedHttpError(
@@ -596,22 +636,8 @@ class MainActivity : AppCompatActivity() {
                 errorResponse: WebResourceResponse?
             ) {
                 val code = errorResponse?.statusCode ?: 0
-                // Jika iframe mirror 360p mengembalikan 404/500/403 (seperti Barakamon), otomatis pindah ke 480p
-                if (activePlayingSource == "OTAKUDESU" && request?.isForMainFrame == false &&
-                    currentOtakuQuality == "360" && !autoFallbackTriggered && code >= 400
-                ) {
-                    autoFallbackTriggered = true
-                    currentOtakuQuality = "480"
-                    runOnUiThread {
-                        val btnQuality = findViewById<Button>(R.id.btnQuality)
-                        btnQuality.text = "480p..."
-                        playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res ->
-                            if (res?.contains("OK") == true) {
-                                btnQuality.text = "480p"
-                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 2200)
-                            }
-                        }
-                    }
+                if (activePlayingSource == "OTAKUDESU" && request?.isForMainFrame == false && currentOtakuQuality == "360" && code >= 400) {
+                    switchOtakuTo480p()
                 }
             }
 
@@ -689,14 +715,8 @@ class MainActivity : AppCompatActivity() {
                                     qualityApplied = true
                                     if (activePlayingSource == "OTAKUDESU") btnQuality.text = "360p"
                                 } else if (activePlayingSource == "OTAKUDESU" && tries >= 3 && !autoFallbackTriggered) {
-                                    autoFallbackTriggered = true
-                                    currentOtakuQuality = "480"
-                                    playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res480 ->
-                                        if (res480?.contains("OK") == true) {
-                                            qualityApplied = true
-                                            btnQuality.text = "480p"
-                                        }
-                                    }
+                                    qualityApplied = true
+                                    switchOtakuTo480p()
                                 }
                             }
                         }
@@ -707,9 +727,8 @@ class MainActivity : AppCompatActivity() {
                                 playerRevealed = true
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
-                                if (activePlayingSource == "OTAKUDESU") {
-                                    // Cukup 1x ketukan otomatis agar video terus jalan (tidak ter-pause)
-                                    handler.postDelayed({ tapCenterOfPlayer() }, 2000)
+                                if (activePlayingSource == "OTAKUDESU" && !autoFallbackTriggered) {
+                                    triggerOtakuAutoPlay()
                                 }
                             }
                         }
@@ -730,7 +749,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupAdWebView() {
@@ -753,6 +771,7 @@ class MainActivity : AppCompatActivity() {
             tabBar.visibility = View.GONE
             recyclerView.visibility = View.GONE
             adWebView.visibility = View.GONE
+            adWebView.loadUrl("about:blank")
             adRefreshHandler.removeCallbacks(adRefreshRunnable)
             params.height = RelativeLayout.LayoutParams.MATCH_PARENT
         } else {
@@ -762,6 +781,7 @@ class MainActivity : AppCompatActivity() {
             recyclerView.visibility = View.VISIBLE
             adWebView.visibility = View.VISIBLE
             params.height = (220 * resources.displayMetrics.density).toInt()
+            loadAdBanner()
             adRefreshHandler.removeCallbacks(adRefreshRunnable)
             adRefreshHandler.postDelayed(adRefreshRunnable, 60_000L)
         }
