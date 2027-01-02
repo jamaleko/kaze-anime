@@ -333,6 +333,62 @@ class MainActivity : AppCompatActivity() {
         playerWebView.loadUrl(url)
     }
 
+    private fun applyVideoQualityJs(targetHeight: String): String {
+        return """
+            (function() {
+                var h = '$targetHeight';
+                var changed = false;
+
+                // 1. Klik langsung tombol kualitas internal Plyr (value="360" / "480" / "720")
+                var plyrBtns = document.querySelectorAll('[data-plyr="quality"]');
+                for (var i = 0; i < plyrBtns.length; i++) {
+                    var val = String(plyrBtns[i].value || plyrBtns[i].getAttribute('value') || '').trim();
+                    var txt = (plyrBtns[i].innerText || '').trim();
+                    if (val === h || txt.indexOf(h) !== -1) {
+                        plyrBtns[i].click();
+                        changed = true;
+                        break;
+                    }
+                }
+
+                // 2. Cek dropdown <select> kualitas jika ada
+                if (!changed) {
+                    var selects = document.querySelectorAll('select');
+                    for (var s = 0; s < selects.length; s++) {
+                        var opts = selects[s].options;
+                        for (var o = 0; o < opts.length; o++) {
+                            if ((opts[o].text + ' ' + opts[o].value).indexOf(h) !== -1) {
+                                selects[s].selectedIndex = o;
+                                selects[s].dispatchEvent(new Event('change', { bubbles: true }));
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // 3. Paksa ganti atribut src <video> ke <source size="360"> jika masih belum berubah
+                var vid = document.querySelector('video');
+                if (vid) {
+                    var sources = vid.querySelectorAll('source');
+                    for (var k = 0; k < sources.length; k++) {
+                        var sz = String(sources[k].getAttribute('size') || sources[k].getAttribute('label') || '');
+                        if (sz.indexOf(h) !== -1 && sources[k].src && vid.currentSrc !== sources[k].src) {
+                            var curTime = vid.currentTime || 0;
+                            vid.src = sources[k].src;
+                            vid.load();
+                            vid.currentTime = curTime;
+                            vid.play().catch(function(){});
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                return changed ? 'OK' : 'WAIT';
+            })();
+        """.trimIndent()
+    }
+
     private fun setupNativePlayerControls() {
         val btnPlayPause = findViewById<Button>(R.id.btnPlayPause)
         val btnQuality = findViewById<Button>(R.id.btnQuality)
@@ -351,29 +407,21 @@ class MainActivity : AppCompatActivity() {
 
         btnQuality.setOnClickListener {
             val qualities = arrayOf("360p", "480p", "720p")
+            val heights = arrayOf("360", "480", "720")
             android.app.AlertDialog.Builder(this)
                 .setTitle("Pilih Kualitas Video")
                 .setItems(qualities) { _, which ->
-                    val chosen = qualities[which]
-                    btnQuality.text = chosen
-                    val switchJs = """
-                        (function() {
-                            var opts = document.querySelectorAll('select option, button[data-plyr="quality"], a, li, span');
-                            for (var i = 0; i < opts.length; i++) {
-                                var txt = (opts[i].innerText || opts[i].textContent || '').trim().toLowerCase();
-                                if (txt === '${chosen.lowercase()}') {
-                                    if (opts[i].tagName === 'OPTION' && opts[i].parentElement) {
-                                        opts[i].parentElement.value = opts[i].value;
-                                        opts[i].parentElement.dispatchEvent(new Event('change'));
-                                    } else {
-                                        opts[i].click();
-                                    }
-                                    break;
-                                }
+                    val chosenHeight = heights[which]
+                    btnQuality.text = "Set ${qualities[which]}..."
+                    playerWebView.evaluateJavascript(applyVideoQualityJs(chosenHeight)) {
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            playerWebView.evaluateJavascript(
+                                "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
+                            ) { realRes ->
+                                btnQuality.text = realRes?.replace("\"", "") ?: qualities[which]
                             }
-                        })();
-                    """.trimIndent()
-                    playerWebView.evaluateJavascript(switchJs, null)
+                        }, 1500)
+                    }
                 }
                 .show()
         }
@@ -397,77 +445,81 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || url == "about:blank") return
-                findViewById<Button>(R.id.btnPlayPause).text = "Pause"
-                findViewById<Button>(R.id.btnQuality).text = "360p"
-                val cleanAndPlayJs = """
+                val btnPlayPause = findViewById<Button>(R.id.btnPlayPause)
+                val btnQuality = findViewById<Button>(R.id.btnQuality)
+                btnPlayPause.text = "Pause"
+                btnQuality.text = "360p..."
+
+                val isolateJs = """
                     (function() {
-                        var qualitySet = false;
-                        function isolateVideo() {
-                            var vid = document.querySelector('video');
-                            var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
-                            if (!target) return false;
+                        var vid = document.querySelector('video');
+                        var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
+                        if (!target) return false;
 
-                            document.querySelectorAll('body *').forEach(function(el) {
-                                if (el !== target && !el.contains(target) && !target.contains(el)) {
-                                    el.style.setProperty('display', 'none', 'important');
-                                }
-                            });
+                        document.querySelectorAll('body *').forEach(function(el) {
+                            if (el !== target && !el.contains(target) && !target.contains(el)) {
+                                el.style.setProperty('display', 'none', 'important');
+                            }
+                        });
 
-                            document.documentElement.style.background = '#000';
-                            document.body.style.background = '#000';
-                            document.body.style.margin = '0';
-                            document.body.style.padding = '0';
-                            document.body.style.overflow = 'hidden';
+                        document.documentElement.style.background = '#000';
+                        document.body.style.background = '#000';
+                        document.body.style.margin = '0';
+                        document.body.style.padding = '0';
+                        document.body.style.overflow = 'hidden';
 
-                            target.style.setProperty('position', 'fixed', 'important');
-                            target.style.setProperty('top', '0', 'important');
-                            target.style.setProperty('left', '0', 'important');
-                            target.style.setProperty('width', '100vw', 'important');
-                            target.style.setProperty('height', '100vh', 'important');
-                            target.style.setProperty('z-index', '999999', 'important');
-                            target.style.setProperty('background', '#000', 'important');
-                            return true;
+                        target.style.setProperty('position', 'fixed', 'important');
+                        target.style.setProperty('top', '0', 'important');
+                        target.style.setProperty('left', '0', 'important');
+                        target.style.setProperty('width', '100vw', 'important');
+                        target.style.setProperty('height', '100vh', 'important');
+                        target.style.setProperty('z-index', '999999', 'important');
+                        target.style.setProperty('background', '#000', 'important');
+
+                        if (vid) {
+                            vid.muted = false;
+                            vid.play().catch(function(){});
                         }
-
-                        var tries = 0;
-                        var timer = setInterval(function() {
-                            tries++;
-                            if (!qualitySet) {
-                                var qOpts = document.querySelectorAll('select option, button[data-plyr="quality"], a, li, span');
-                                for (var i = 0; i < qOpts.length; i++) {
-                                    var txt = (qOpts[i].innerText || qOpts[i].textContent || '').trim();
-                                    if (txt === '360p' || txt === '360P') {
-                                        if (qOpts[i].tagName === 'OPTION' && qOpts[i].parentElement) {
-                                            qOpts[i].parentElement.value = qOpts[i].value;
-                                            qOpts[i].parentElement.dispatchEvent(new Event('change'));
-                                        } else {
-                                            qOpts[i].click();
-                                        }
-                                        qualitySet = true;
-                                        break;
-                                    }
-                                }
-                            }
-
-                            isolateVideo();
-
-                            var vid = document.querySelector('video');
-                            if (vid && tries <= 4) {
-                                vid.muted = false;
-                                vid.play().catch(function(){});
-                            } else if (!vid && tries <= 4) {
-                                var playBtn = document.querySelector('.plyr__control--overlaid, button[aria-label*="Play"], .vjs-big-play-button');
-                                if (playBtn) playBtn.click();
-                            }
-
-                            if (tries > 12) clearInterval(timer);
-                        }, 1000);
+                        return true;
                     })();
                 """.trimIndent()
-                playerWebView.evaluateJavascript(cleanAndPlayJs, null)
+
+                var tries = 0
+                var qualityApplied = false
+                val handler = Handler(Looper.getMainLooper())
+                val poller = object : Runnable {
+                    override fun run() {
+                        tries++
+                        playerWebView.evaluateJavascript(isolateJs, null)
+
+                        if (!qualityApplied) {
+                            playerWebView.evaluateJavascript(applyVideoQualityJs("360")) { res ->
+                                if (res?.contains("OK") == true) {
+                                    qualityApplied = true
+                                }
+                            }
+                        }
+
+                        // Perbarui teks tombol dengan resolusi video nyata (v.videoHeight)
+                        playerWebView.evaluateJavascript(
+                            "(function(){ var v = document.querySelector('video'); return v && v.videoHeight > 0 ? v.videoHeight + 'p' : ''; })();"
+                        ) { realRes ->
+                            val clean = realRes?.replace("\"", "") ?: ""
+                            if (clean.isNotEmpty()) {
+                                btnQuality.text = clean
+                            }
+                        }
+
+                        if (tries < 12) {
+                            handler.postDelayed(this, 1000)
+                        }
+                    }
+                }
+                handler.postDelayed(poller, 1000)
             }
         }
     }
+
 
 
     @SuppressLint("SetJavaScriptEnabled")
