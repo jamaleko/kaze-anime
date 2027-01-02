@@ -48,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private var activePlayingSource = "KURAMA"
     private var currentOtakuQuality = "360"
     private var autoFallbackTriggered = false
+    private var lastLoadedEpisodeUrl = ""
 
     private lateinit var recyclerView: RecyclerView
     private lateinit var playerContainer: FrameLayout
@@ -427,27 +428,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openPlayer(url: String, title: String) {
+        lastLoadedEpisodeUrl = url
         activePlayingSource = if (url.contains("otakudesu")) "OTAKUDESU" else "KURAMA"
         tvTitle.text = title
         playerContainer.visibility = View.VISIBLE
 
-        playerWebView.visibility = View.INVISIBLE
-        if (loadingOverlayText == null) {
-            loadingOverlayText = TextView(this).apply {
-                text = "Memuat video..."
-                setTextColor(0xFFFFFFFF.toInt())
-                textSize = 14f
-                gravity = Gravity.CENTER
-                setBackgroundColor(0xFF000000.toInt())
-                layoutParams = FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                )
+        if (activePlayingSource == "OTAKUDESU") {
+            playerWebView.visibility = View.INVISIBLE
+            if (loadingOverlayText == null) {
+                loadingOverlayText = TextView(this).apply {
+                    text = "Memuat video..."
+                    setTextColor(0xFFFFFFFF.toInt())
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(0xFF000000.toInt())
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                playerContainer.addView(loadingOverlayText, 0)
             }
-            playerContainer.addView(loadingOverlayText, 0)
+            loadingOverlayText?.text = "Memuat video..."
+            loadingOverlayText?.visibility = View.VISIBLE
+        } else {
+            loadingOverlayText?.visibility = View.GONE
+            playerWebView.visibility = View.VISIBLE
         }
-        loadingOverlayText?.text = "Memuat video..."
-        loadingOverlayText?.visibility = View.VISIBLE
 
         playerWebView.onResume()
         playerWebView.loadUrl(url)
@@ -470,14 +477,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun triggerOtakuAutoPlay() {
-        val handler = Handler(Looper.getMainLooper())
-        // Pola universal 3 ketukan: 2 ketukan cepat + 1 ketukan final Play
-        handler.postDelayed({ tapCenterOfPlayer() }, 1800)
-        handler.postDelayed({ tapCenterOfPlayer() }, 1930)
-        handler.postDelayed({ tapCenterOfPlayer() }, 2550)
-    }
-
     private fun switchOtakuTo480p() {
         if (autoFallbackTriggered) return
         autoFallbackTriggered = true
@@ -488,7 +487,8 @@ class MainActivity : AppCompatActivity() {
             playerWebView.evaluateJavascript(applyVideoQualityJs("480")) { res ->
                 if (res?.contains("OK") == true) {
                     btnQuality.text = "480p"
-                    triggerOtakuAutoPlay()
+                    // Kualitas 480p auto-play 1 ketukan
+                    Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 2000)
                 }
             }
         }
@@ -582,10 +582,14 @@ class MainActivity : AppCompatActivity() {
                                 btnQuality.text = qualities[which]
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
-                                triggerOtakuAutoPlay()
+                                // Di Otakudesu: 480p dan 720p tetap auto-play 1 ketukan; 360p dibiarkan manual play
+                                if (chosenHeight == "480" || chosenHeight == "720") {
+                                    Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 2000)
+                                }
                             } else {
+                                // Di Kuramanime: semua kualitas auto-play
                                 playerWebView.evaluateJavascript(
-                                    "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
+                                    "(function(){ var v = document.querySelector('video'); if(v){ v.play().catch(function(){}); } return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
                                 ) { realRes ->
                                     btnQuality.text = realRes?.replace("\"", "") ?: qualities[which]
                                 }
@@ -599,21 +603,39 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
+        playerWebView.setBackgroundColor(0xFF000000.toInt())
         playerWebView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
             setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
             userAgentString = "Mozilla/5.0 (Linux; Android 12; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        }
+
+        // Cegah window.open() dari Filedon membuka layar putih di WebView utama
+        playerWebView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                return false
+            }
         }
 
         playerWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                 val url = request?.url?.toString() ?: return true
+                if (url == "about:blank") return true
                 val isAd = url.contains("qq") || url.contains("slot") || url.contains("bet") ||
                     url.contains("shopee") || url.contains("lazada") || url.contains("tokopedia") ||
-                    url.contains("bauval") || url.contains("adsterra") || url.contains("pop")
+                    url.contains("bauval") || url.contains("adsterra") || url.contains("pop") ||
+                    url.contains("ads") || url.contains("click")
                 if (isAd) return true
+
+                // Mencegah Filedon (di kualitas mana pun) membajak frame utama ke halaman putih saat user klik Play 1x
                 if (request.isForMainFrame) {
                     return !(url.contains("kurama") || url.contains("otakudesu"))
                 }
@@ -643,26 +665,22 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 if (url == null || url == "about:blank") return
+                // Jika halaman utama nyasar keluar dari domain sumber, kembalikan ke episode terakhir
+                if (!url.contains("kurama") && !url.contains("otakudesu") && lastLoadedEpisodeUrl.isNotEmpty()) {
+                    playerWebView.loadUrl(lastLoadedEpisodeUrl)
+                    return
+                }
+
                 currentOtakuQuality = "360"
                 autoFallbackTriggered = false
                 val btnQuality = findViewById<Button>(R.id.btnQuality)
                 btnQuality.text = "360p..."
 
-                val isolateJs = """
+                val isolateJs = if (activePlayingSource == "KURAMA") {
+                    """
                     (function() {
-                        document.querySelectorAll('a, button, div, span').forEach(function(el) {
-                            var txt = (el.innerText || '').trim().toLowerCase();
-                            if (txt === 'tutup iklan' || txt === 'close' || txt === 'x close') el.click();
-                        });
                         var vid = document.querySelector('video');
-                        var ifr = document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
-                        if (ifr) {
-                            var s = (ifr.getAttribute('src') || '').trim();
-                            if (!s || s === 'about:blank') ifr = null;
-                        }
-                        var target = vid
-                            ? (vid.closest('.plyr, .video-js, [id*="player"], [class*="player"]') || vid.parentElement || vid)
-                            : ifr;
+                        var target = vid ? (vid.closest('.plyr, .video-js') || vid) : document.querySelector('iframe[src*="stream"], iframe[src*="drive"], iframe[src*="embed"]');
                         if (!target) return false;
 
                         document.querySelectorAll('body *').forEach(function(el) {
@@ -688,19 +706,48 @@ class MainActivity : AppCompatActivity() {
                         if (vid) {
                             vid.controls = true;
                             vid.muted = false;
-                            vid.style.setProperty('width', '100%', 'important');
-                            vid.style.setProperty('height', '100%', 'important');
                             vid.play().catch(function(){});
                         }
-                        target.querySelectorAll('.plyr__controls, .vjs-control-bar, [class*="control"]').forEach(function(ctrl) {
-                            ctrl.style.setProperty('display', 'flex', 'important');
-                            ctrl.style.setProperty('opacity', '1', 'important');
-                            ctrl.style.setProperty('visibility', 'visible', 'important');
-                            ctrl.style.setProperty('z-index', '1000000', 'important');
-                        });
                         return true;
                     })();
-                """.trimIndent()
+                    """.trimIndent()
+                } else {
+                    """
+                    (function() {
+                        document.querySelectorAll('a, button, div, span').forEach(function(el) {
+                            var txt = (el.innerText || '').trim().toLowerCase();
+                            if (txt === 'tutup iklan' || txt === 'close' || txt === 'x close') el.click();
+                        });
+                        var ifr = document.querySelector('#pembed iframe, .responsive-embed iframe, iframe[src]');
+                        if (ifr) {
+                            var s = (ifr.getAttribute('src') || '').trim();
+                            if (!s || s === 'about:blank') ifr = null;
+                        }
+                        if (!ifr) return false;
+
+                        document.querySelectorAll('body *').forEach(function(el) {
+                            if (el !== ifr && !el.contains(ifr) && !ifr.contains(el)) {
+                                el.style.setProperty('display', 'none', 'important');
+                            }
+                        });
+
+                        document.documentElement.style.background = '#000';
+                        document.body.style.background = '#000';
+                        document.body.style.margin = '0';
+                        document.body.style.padding = '0';
+                        document.body.style.overflow = 'hidden';
+
+                        ifr.style.setProperty('position', 'fixed', 'important');
+                        ifr.style.setProperty('top', '0', 'important');
+                        ifr.style.setProperty('left', '0', 'important');
+                        ifr.style.setProperty('width', '100vw', 'important');
+                        ifr.style.setProperty('height', '100vh', 'important');
+                        ifr.style.setProperty('z-index', '999999', 'important');
+                        ifr.style.setProperty('background', '#000', 'important');
+                        return true;
+                    })();
+                    """.trimIndent()
+                }
 
                 var tries = 0
                 var qualityApplied = false
@@ -727,15 +774,16 @@ class MainActivity : AppCompatActivity() {
                                 playerRevealed = true
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
-                                if (activePlayingSource == "OTAKUDESU" && !autoFallbackTriggered) {
-                                    triggerOtakuAutoPlay()
+                                // Di Otakudesu: 360p dibiarkan manual play; 480p & 720p auto-play 1 ketukan
+                                if (activePlayingSource == "OTAKUDESU" && (currentOtakuQuality == "480" || currentOtakuQuality == "720")) {
+                                    handler.postDelayed({ tapCenterOfPlayer() }, 2000)
                                 }
                             }
                         }
 
                         if (activePlayingSource == "KURAMA") {
                             playerWebView.evaluateJavascript(
-                                "(function(){ var v = document.querySelector('video'); return v && v.videoHeight > 0 ? v.videoHeight + 'p' : ''; })();"
+                                "(function(){ var v = document.querySelector('video'); if(v && v.paused){ v.play().catch(function(){}); } return v && v.videoHeight > 0 ? v.videoHeight + 'p' : ''; })();"
                             ) { realRes ->
                                 val clean = realRes?.replace("\"", "") ?: ""
                                 if (clean.isNotEmpty()) btnQuality.text = clean
