@@ -513,8 +513,24 @@ class MainActivity : AppCompatActivity() {
         """.trimIndent()
     }
 
+    private fun tapCenterOfPlayer() {
+        playerWebView.post {
+            val w = playerWebView.width
+            val h = playerWebView.height
+            if (w <= 0 || h <= 0) return@post
+            val x = w / 2f
+            val y = h / 2f
+            val now = SystemClock.uptimeMillis()
+            val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP, x, y, 0)
+            playerWebView.dispatchTouchEvent(down)
+            playerWebView.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+    }
+
     private fun setupNativePlayerControls() {
-        // Sembunyikan tombol Pause native agar user memakai kontrol Play/Pause bawaan player web
         findViewById<Button>(R.id.btnPlayPause).visibility = View.GONE
         val btnQuality = findViewById<Button>(R.id.btnQuality)
 
@@ -537,6 +553,9 @@ class MainActivity : AppCompatActivity() {
                                 btnQuality.text = qualities[which]
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
+                                // Auto-play setelah ganti kualitas di Otakudesu
+                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 1500)
+                                Handler(Looper.getMainLooper()).postDelayed({ tapCenterOfPlayer() }, 4000)
                             } else {
                                 playerWebView.evaluateJavascript(
                                     "(function(){ var v = document.querySelector('video'); return v && v.videoHeight ? v.videoHeight + 'p' : '${qualities[which]}'; })();"
@@ -550,6 +569,7 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
     }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupPlayerWebView() {
         playerWebView.settings.apply {
@@ -651,8 +671,14 @@ class MainActivity : AppCompatActivity() {
                                 playerRevealed = true
                                 loadingOverlayText?.visibility = View.GONE
                                 playerWebView.visibility = View.VISIBLE
+                                if (activePlayingSource == "OTAKUDESU") {
+                                    // Auto-play untuk semua mirror (odcdn, filedon, vidhide, dll)
+                                    handler.postDelayed({ tapCenterOfPlayer() }, 1500)
+                                    handler.postDelayed({ tapCenterOfPlayer() }, 4000)
+                                }
                             }
                         }
+
 
                         if (activePlayingSource == "KURAMA") {
                             playerWebView.evaluateJavascript(
